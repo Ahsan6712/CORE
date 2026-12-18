@@ -1,8 +1,8 @@
 # CORE
 
-**One language. Two levels. Native speed.**
+**Reads like English. Easy to learn. Compiles to native speed.**
 
-**CORE** is a dual-level, statically verified, compiled programming language that unifies **readable high-level scripting (`#HIGH`)** with **systems-level control and C-ABI interoperability (`#LOW`)** — compiling directly to native executables, shared libraries (`.dylib` / `.so`), or object files (`.o`) via **C11/Clang (`-O3`)** and **NASM x86-64**.
+**CORE** is a beginner-friendly programming language designed so anyone can write real programs in minutes — with zero boilerplate, plain-English math, and helpful compiler checks. And when you're ready to go deeper, flip `#HIGH` to `#LOW` to unlock full systems-level control, C-ABI libraries, and native **C11 (`-O3`)** or **NASM x86-64** speed.
 
 ```text
 #HIGH
@@ -14,16 +14,52 @@ show:[total_cost'aed']     # 1718.36 aed
 
 ---
 
-## Why CORE?
+## Learn CORE in 60 Seconds
 
-Most projects split across three languages: Python for scripts, Rust for safety and performance, and C for ABI exports and OS hooks. **CORE lets you choose your abstraction level per file** with a single header:
+No `int main()`. No semicolons. No cryptic symbols required.
+
+```text
+#HIGH
+
+# 1. Variables & plain-English math
+price is 25
+quantity is 4
+price times quantity is total
+show("Total:", total)
+
+# 2. Decisions
+if total is at least 100:
+    show("Discount unlocked!")
+elif total is greater than 50:
+    show("Almost there!")
+else:
+    show("Keep shopping!")
+
+# 3. Loops
+Loop 3 Times as i:
+    show("Step", i)
+
+# 4. Reusable functions (Actions)
+Action greet(Text name) Returns Text:
+    Return f"Welcome, {name}!"
+
+show(greet("Ada"))
+```
+
+*(Prefer symbolic operators? `==`, `!=`, `<=`, `>=`, `+=`, `-=`, `*=`, `/=` all work too.)*
+
+---
+
+## Start Simple, Grow as Deep as You Need
+
+Most people have to switch languages when a project outgrows beginner scripts. **CORE lets you stay in one language** by choosing your level at the top of any file:
 
 | Mode | Built for | What you get |
 | :--- | :--- | :--- |
-| **`#HIGH`** | Apps, scripts, CLI tools, automation | Top-level execution (no `Action Main:` needed), natural unit-aware math, overflow- and bounds-checked operations, deterministic ARC memory management, zero pointer unsafety. |
-| **`#LOW`** | Engines, shared libraries, FFI, OS tooling | Unchecked native math, manual `Alloc`/`Free` (compile-time leak/double-free/use-after-free checked), `CStruct`/`CUnion`, pointers, bitwise ops, threads, inline asm, `Export Action`, `Constructor Action`, `FnPtr`, and C-ABI/framework linking. |
+| **`#HIGH`** | Beginners, scripts, apps, automation | Plain-English syntax, top-level execution (no `Action Main:`), built-in unit checking, automatic memory management (ARC), and friendly safety checks. |
+| **`#LOW`** | Performance engines, libraries, OS tooling | Unchecked native math, manual `Alloc`/`Free` (compile-time leak/double-free/use-after-free checked), pointers, `CStruct`/`CUnion`, threads, inline asm, `Export Action`, `Constructor Action`, `FnPtr`, and C-ABI/framework linking. |
 
-Both modes share the same indentation-based syntax, type system, toolchain (`corec`), and standard library — and `#HIGH` files can `Import` `#LOW` modules directly.
+Both modes share the same clean indentation-based syntax, type system, and `corec` toolchain — and `#HIGH` files can `Import` `#LOW` modules directly.
 
 ---
 
