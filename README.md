@@ -99,7 +99,7 @@ Both modes share the same clean indentation-based syntax, type system, and `core
 
 ## Download & Install
 
-Requires **Python 3.12+** and **Clang** (Xcode CLT on macOS or LLVM on Linux). **NASM** is optional for the x86-64 assembly backend.
+On **macOS (Apple Silicon)**, `corec` is shipped as a **standalone single-file binary** — **no Python installation required.** (Other platforms fall back to source install automatically.)
 
 ### One-line install (recommended)
 
@@ -113,7 +113,7 @@ curl -fsSL https://raw.githubusercontent.com/Ahsan6712/CORE/main/install.sh | sh
 irm https://raw.githubusercontent.com/Ahsan6712/CORE/main/install.ps1 | iex
 ```
 
-**Direct download:** Grab the latest packaged release archive from **[GitHub Releases](https://github.com/Ahsan6712/CORE/releases)**.
+**Direct standalone binary download:** Grab `corec-macos-arm64` (or the source archive) from **[GitHub Releases](https://github.com/Ahsan6712/CORE/releases/tag/v0.2.0)**.
 
 ### Install from source
 
