@@ -10,7 +10,17 @@ from src import build_file, compile_file, run_file
 from src.codegen.nasm_x86_64 import NasmFormat
 from src.frontend.diagnostics import format_diagnostic
 from src.frontend.tokens import CoreCompilerError, CoreMode
-from src.tooling import CoreLanguageServer, CoreRepl, find_project_config, format_path, init_project, run_core_tests
+from src.tooling import (
+    CoreLanguageServer,
+    CoreRepl,
+    find_project_config,
+    format_path,
+    init_project,
+    pkg_add_python,
+    pkg_add_rust,
+    pkg_list,
+    run_core_tests,
+)
 
 
 def _resolve_target(file_arg: Path | None) -> tuple[Path, str | None, str | None]:
@@ -53,6 +63,20 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument("--target", default=None, help="Cross-compilation target triple (e.g. x86_64-elf)")
     p_build.add_argument("--linker-script", default=None, help="Custom linker script path (-T linker.ld)")
     p_build.add_argument("--link", action="append", default=[], help="Extra library or macOS framework to link (e.g. objc, AppKit)")
+    p_build.add_argument("--cpp", action="store_true", help="Compile with clang++ -std=c++17 for C++ headers/STL interop")
+    p_build.add_argument("--python-ext", default=None, help="Build an importable CPython C-extension module (.so) with this name")
+    p_build.add_argument("--asm", action="append", default=[], help="Raw NASM .asm stub/boot file to assemble and link")
+
+    p_asm_bin = sub.add_parser("asm-bin", help="Assemble a raw flat binary (e.g. 512-byte 16-bit boot sector) with NASM")
+    p_asm_bin.add_argument("file", type=Path)
+    p_asm_bin.add_argument("-o", "--output", type=Path, required=True)
+
+    p_pkg = sub.add_parser("pkg", help="Manage Python (pip) and Rust (Cargo) ecosystem dependencies")
+    p_pkg_sub = p_pkg.add_subparsers(dest="pkg_cmd", required=True)
+    p_pkg_add = p_pkg_sub.add_parser("add", help="Add a python or rust dependency")
+    p_pkg_add.add_argument("ecosystem", choices=["python", "rust"])
+    p_pkg_add.add_argument("package")
+    p_pkg_sub.add_parser("list", help="List configured dependencies in core.toml")
 
     p_run = sub.add_parser("run", help="Compile and execute a .core file natively")
     p_run.add_argument("file", nargs="?", type=Path, default=None)
@@ -113,8 +137,8 @@ def main(argv: list[str] | None = None) -> int:
             target_file, cfg_backend, cfg_opt = _resolve_target(args.file)
             backend = args.backend or cfg_backend or "c"
             opt = args.opt or cfg_opt or "O3"
-            target_kind = "shared" if args.shared else ("object" if args.object else "exe")
-            default_ext = ".dylib" if target_kind == "shared" else (".o" if target_kind == "object" else "")
+            target_kind = "shared" if (args.shared or args.python_ext) else ("object" if args.object else "exe")
+            default_ext = ".so" if args.python_ext else (".dylib" if target_kind == "shared" else (".o" if target_kind == "object" else ""))
             out = args.output or (target_file.with_suffix(default_ext) if default_ext else target_file.with_suffix(""))
             built = build_file(
                 target_file,
@@ -126,8 +150,33 @@ def main(argv: list[str] | None = None) -> int:
                 freestanding=args.freestanding,
                 target=args.target,
                 linker_script=args.linker_script,
+                cpp=args.cpp,
+                python_ext_name=args.python_ext,
+                extra_asm_files=args.asm or None,
             )
             print(f"Built {built} (backend={backend}, kind={target_kind}, freestanding={args.freestanding})")
+            return 0
+
+        if args.command == "asm-bin":
+            import subprocess
+            proc = subprocess.run(["nasm", "-f", "bin", str(args.file), "-o", str(args.output)], capture_output=True, text=True)
+            if proc.returncode != 0:
+                print(proc.stderr, file=sys.stderr)
+                return proc.returncode
+            print(f"Assembled flat binary {args.output}")
+            return 0
+
+        if args.command == "pkg":
+            if args.pkg_cmd == "add":
+                if args.ecosystem == "python":
+                    pkg_add_python(args.package)
+                else:
+                    pkg_add_rust(args.package)
+                print(f"Added {args.ecosystem} dependency: {args.package}")
+            else:
+                deps = pkg_list()
+                print(f"python: {deps['python']}")
+                print(f"rust:   {deps['rust']}")
             return 0
 
         if args.command == "run":

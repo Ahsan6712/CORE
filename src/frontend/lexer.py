@@ -349,6 +349,7 @@ class Lexer:
                 "-=": TokenType.MINUS_ASSIGN,
                 "*=": TokenType.STAR_ASSIGN,
                 "/=": TokenType.SLASH_ASSIGN,
+                "%=": TokenType.PERCENT_ASSIGN,
             }
             if two_ch in two_char_map:
                 s_line, s_col = self._line, self._col
@@ -359,15 +360,28 @@ class Lexer:
                 )
                 continue
             if ch == "&" and self._peek(1) == "&":
-                raise LexerError(
-                    "Use 'and' instead of '&&' in CORE",
-                    self._span(self._line, self._col, self._line, self._col + 2),
+                s_line, s_col = self._line, self._col
+                self._advance()
+                self._advance()
+                raw_tokens.append(
+                    Token(TokenType.AND, "&&", self._span(s_line, s_col, self._line, self._col))
                 )
+                continue
             if ch == "|" and self._peek(1) == "|":
-                raise LexerError(
-                    "Use 'or' instead of '||' in CORE",
-                    self._span(self._line, self._col, self._line, self._col + 2),
+                s_line, s_col = self._line, self._col
+                self._advance()
+                self._advance()
+                raw_tokens.append(
+                    Token(TokenType.OR, "||", self._span(s_line, s_col, self._line, self._col))
                 )
+                continue
+            if ch == "!":
+                s_line, s_col = self._line, self._col
+                self._advance()
+                raw_tokens.append(
+                    Token(TokenType.NOT, "!", self._span(s_line, s_col, self._line, self._col))
+                )
+                continue
             if ch in _SINGLE_CHAR_TOKENS:
                 s_line, s_col = self._line, self._col
                 self._advance()

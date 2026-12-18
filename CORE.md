@@ -11,7 +11,10 @@ Always verify and run `.core` files using the `corec` CLI:
 ```bash
 corec check <file.core>                  # Parse, type-check, and run CFG safety/borrow verification
 corec run <file.core>                    # Compile (-O3) and execute natively
-corec build <file.core> -o <out_bin> [--shared | --object] [--freestanding] [--target <triple>] [--linker-script <ld>] [--link <lib>]
+corec build <file.core> -o <out_bin> [--shared | --object] [--freestanding] [--cpp] [--python-ext <name>] [--asm <stub.asm>] [--target <triple>] [--linker-script <ld>] [--link <lib>]
+corec asm-bin <boot.asm> -o <boot.bin>   # Assemble a flat binary (e.g. 512-byte 16-bit boot sector)
+corec pkg add <python|rust> <pkg>        # Install/register pip or Cargo dependencies in core.toml
+corec pkg list                           # List configured dependencies
 corec emit-c <file.core> [-o out.c]      # Inspect generated C11
 corec emit-nasm <file.core> [-o out.asm] # Emit x86-64 NASM assembly
 ```
@@ -20,12 +23,20 @@ corec emit-nasm <file.core> [-o out.asm] # Emit x86-64 NASM assembly
 
 ---
 
-## 2. Mandatory File Header (`#HIGH` or `#LOW`)
+## 2. File Header (Optional `#HIGH` Default)
 
-Every `.core` file **must** start with `#HIGH` or `#LOW` on its first non-empty line (case-insensitive).
+Files **default to `#HIGH`** when no header is present. Add `#LOW` at the very top (case-insensitive) when you need pointers, manual memory, inline asm, or FFI.
 - `#` is used for single-line comments (`# comment`).
 - Only `#HIGH` or `#LOW` with no space after `#` sets the file's compilation mode.
-- Both modes share the **exact same indentation and English-style syntax** (4-space indentation; **never use tabs**).
+- Both modes share the **exact same 4-space indentation** (**never use tabs**).
+- **Easy Mode shortcuts** (all work alongside the English syntax):
+  - **Type inference**: `let x = 10` / `var y = "hi"` (in addition to `Box x = 10`).
+  - **Symbol operators**: `==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!` (in addition to `Is Equal To`, `Is Less Than`, `And`, `Or`, `Not`).
+  - **Compound assignment**: `+=`, `-=`, `*=`, `/=`, `%=`.
+  - **One-line functions**: `def double(Box x) returns Box => x * 2` (or `Action`).
+  - **Conditionals & placeholders**: `elif` / `Else If` / `Otherwise If`, and `pass`.
+  - **Python-style slicing & variadic output**: `s[:5]`, `s[6:]`, `s[0:5]`, `print(a, b, c)` / `show(a, b, c)`, `input([prompt])`.
+  - **Lowercase keywords**: `if`, `elif`, `else`, `for`, `while`, `let`, `var`, `def`, `action`, `return`, `record`, `choice`, `match`, `case`, `default`, `break`, `continue`, `pass`.
 
 | Mode | Purpose | Guarantees & Capabilities |
 | :--- | :--- | :--- |
@@ -238,6 +249,17 @@ CallExternal "objc" Function "objc_getClass" Convention cdecl With ("NSObject") 
 - `Export Action` emits an unmangled, default-visibility C-ABI symbol (use with `corec build --shared` or `--object`).
 - `Constructor Action` emits `__attribute__((constructor))` for library load hooks.
 - `CallExternal "<lib>" ...` and `--link <lib>` automatically pass `-l<lib>` (or `-framework AppKit`/`Foundation`/`WebKit` on macOS).
+- **Async / Await & Dynamic Dispatch (`#HIGH` and `#LOW`)**:
+  - `Async Action Foo(...) Returns T:` returns `Task<T>`; `Await task` awaits and unwraps `T` (ARC-managed pthread task pool on both C11 and NASM).
+  - `Dyn ContractName` boxes any conforming `Record` into a vtable fat pointer (`List<Dyn Labeler> items = [User("Ada"), Bot(7)]`).
+- **Python Ecosystem & In-Process Extensions**:
+  - `Py.Eval("expr")` / `Py.Exec("code")` and `Import Python lib[...]`.
+  - `corec build mod.core --python-ext mod -o mod.so` builds an importable CPython C-extension wrapping every `Export Action`.
+- **C / C++17 & Objective-C Interop (`#LOW`)**:
+  - `Include <vector>` / `Include "my.h"`, `CInline "..."`, `CInline<T>("expr")`, and `corec build --cpp` (`clang++ -std=c++17`).
+  - `ObjC.Class`, `ObjC.Sel`, `ObjC.NSString`, `ObjC.ToText`, `ObjC.Msg0/1/2`, `ObjC.AddMethod` (auto-links `-lobjc -framework Foundation`).
+- **Bare-Metal Assembly & Custom Sections (`#LOW`)**:
+  - `Section ".text.boot" Export Action _start():`, `corec build --asm stub.asm`, and `corec asm-bin boot.asm -o boot.bin`.
 - Additional systems I/O: `File.ReadBytes(p)`, `File.WriteBytes(p, bytes)`, `Screen.ReadAll()`, `Sys.ExecOutput(cmd)`, `Sys.ExecReplace(prog, args)`, `Dir.IsDir(p)`, `Dir.Walk(p)`, `Net.HttpsGet(url)`.
 Supported conventions: `cdecl`, `stdcall`, `fastcall`. Protected stack/frame registers (`rsp`, `rbp`, `sp`, `x29`, `x30`) cannot be mutated.
 

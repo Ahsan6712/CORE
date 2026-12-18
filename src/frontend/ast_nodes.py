@@ -77,6 +77,20 @@ class MutexType(TypeNode):
 
 
 @dataclass(frozen=True, slots=True)
+class TaskType(TypeNode):
+    """Async task handle type: Task<T>."""
+
+    inner: TypeNode
+
+
+@dataclass(frozen=True, slots=True)
+class DynType(TypeNode):
+    """Dynamic dispatch contract object type: Dyn ContractName."""
+
+    contract_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelType(TypeNode):
     """Thread-safe MPMC channel type: Channel<T>."""
 
@@ -328,6 +342,21 @@ class FnPtrExpr(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class AwaitExpr(Expr):
+    """Await an async task: Await <expr>."""
+
+    expr: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class CInlineExpr(Expr):
+    """#LOW inline C/C++ expression: CInline<T>("...")."""
+
+    type_node: TypeNode
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
 class TryExpr(Expr):
     """Error/absence propagation expression: Try <expr>."""
 
@@ -445,6 +474,21 @@ class VolatileWrite(Stmt):
 
 
 @dataclass(frozen=True, slots=True)
+class IncludeStmt(Stmt):
+    """#LOW C/C++ header include: Include \"foo.h\" or Include <stdio.h>."""
+
+    header: str
+    is_system: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CInlineStmt(Stmt):
+    """#LOW inline C/C++ declaration or statement: CInline \"...\"."""
+
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
 class DerefAssign(Stmt):
     """#LOW pointer dereference write: Deref(<Expr>) = <Expr>."""
 
@@ -509,6 +553,11 @@ class BreakStmt(Stmt):
 @dataclass(frozen=True, slots=True)
 class ContinueStmt(Stmt):
     """Advance to the next iteration of the innermost enclosing loop."""
+
+
+@dataclass(frozen=True, slots=True)
+class PassStmt(Stmt):
+    """No-op placeholder statement."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -675,6 +724,8 @@ class ActionDecl(Stmt):
     type_params: tuple[TypeParam, ...] = ()
     is_export: bool = False
     is_constructor: bool = False
+    is_async: bool = False
+    section: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

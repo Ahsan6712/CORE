@@ -53,9 +53,9 @@ class TestModeAttributes:
         res = compile_source(src)
         assert res.mode == CoreMode.HIGH
 
-    def test_missing_mode_attribute_rejected(self) -> None:
-        with pytest.raises(ModeDirectiveError):
-            compile_source("Action Main:\n    Box X = 1\n")
+    def test_missing_mode_attribute_defaults_to_high(self) -> None:
+        res = compile_source("Action Main:\n    Box X = 1\n")
+        assert res.mode == CoreMode.HIGH
 
     def test_mid_file_mode_attribute_rejected(self) -> None:
         src = "#HIGH\nAction Main:\n    #LOW\n    Box X = 1\n"

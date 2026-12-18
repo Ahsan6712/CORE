@@ -123,6 +123,11 @@ _RUNTIME_EXTERNS = (
     "core_rt_sys_exec_output",
     "core_rt_sys_exec_replace",
     "core_rt_net_https_get",
+    "core_rt_dyn_new",
+    "core_rt_dyn_data",
+    "core_rt_dyn_vtable",
+    "core_rt_task_spawn",
+    "core_rt_task_await",
     "free",
 )
 
@@ -259,6 +264,15 @@ class NasmX8664Emitter:
             lines.append(f"    {lbl}: dq 0x{bits:016x}")
         lines.append("")
 
+        if module.dyn_vtables:
+            lines.append("section .data")
+            for rec_name, contract_name, wrappers in module.dyn_vtables:
+                vt_lbl = sym(f"core_vtable_{rec_name}_{contract_name}")
+                lines.append(f"    {vt_lbl}:")
+                for w in wrappers:
+                    lines.append(f"        dq {sym(f'core_fn_{w}')}")
+            lines.append("")
+
         lines.append("section .text")
         entry_fn = module.entry_function or self._select_entry_function(module)
         lines.append(f"global {sym('main')}")
@@ -275,9 +289,11 @@ class NasmX8664Emitter:
 
         fn_sigs: dict[str, ir.IRFunction] = {fn.name: fn for fn in module.functions}
 
-        # Emit worker trampolines
+        # Emit worker & async task trampolines
         trampolines: dict[int, tuple[str, ir.IRFunction]] = {}
+        task_trampolines: dict[int, tuple[str, ir.IRTaskSpawn]] = {}
         worker_counter = 0
+        task_counter = 0
         for fn in module.functions:
             for instr in fn.instructions:
                 if isinstance(instr, ir.IRSpawnWorker):
@@ -286,9 +302,45 @@ class NasmX8664Emitter:
                     target_fn = fn_sigs[instr.action_name]
                     trampolines[id(instr)] = (tname, target_fn)
                     self._emit_worker_trampoline(tname, target_fn, sym, lines)
+                elif isinstance(instr, ir.IRTaskSpawn):
+                    task_counter += 1
+                    tname = f"core_task_tramp_{task_counter}"
+                    task_trampolines[id(instr)] = (tname, instr)
+                    lines.append(f"{sym(tname)}:")
+                    lines.append("    push rbp")
+                    lines.append("    mov rbp, rsp")
+                    lines.append("    sub rsp, 32")
+                    lines.append("    mov [rbp - 8], rdi")
+                    lines.append("    mov r11, rdi")
+                    int_i = 0
+                    xmm_i = 0
+                    for p_idx, ptype in enumerate(instr.arg_types):
+                        if isinstance(ptype, ir.IRFloat):
+                            lines.append(f"    movsd {_XMM_ARG_REGS[xmm_i]}, qword [r11 + {p_idx * 8}]")
+                            xmm_i += 1
+                        else:
+                            lines.append(f"    mov {_INT_ARG_REGS[int_i]}, qword [r11 + {p_idx * 8}]")
+                            int_i += 1
+                    lines.append(f"    call {sym(f'core_fn_{instr.fn_name}')}")
+                    if isinstance(instr.result_type, ir.IRFloat):
+                        lines.append("    movq rax, xmm0")
+                    elif isinstance(instr.result_type, ir.IRVoid):
+                        lines.append("    xor eax, eax")
+                    lines.append("    mov [rbp - 16], rax")
+                    for p_idx, ptype in enumerate(instr.arg_types):
+                        if ir.is_arc_type(ptype):
+                            lines.append("    mov r11, [rbp - 8]")
+                            lines.append(f"    mov rdi, qword [r11 + {p_idx * 8}]")
+                            lines.append(f"    call {sym('core_rt_release')}")
+                    lines.append("    mov rdi, [rbp - 8]")
+                    lines.append(f"    call {sym('free')}")
+                    lines.append("    mov rax, [rbp - 16]")
+                    lines.append("    leave")
+                    lines.append("    ret")
+                    lines.append("")
 
         for fn in module.functions:
-            self._emit_function(fn, sym, str_labels, flt_labels, trampolines, lines)
+            self._emit_function(fn, sym, str_labels, flt_labels, trampolines, task_trampolines, lines)
 
         # Shared runtime panic stubs
         lines.append("__core_panic_overflow:")
@@ -401,6 +453,7 @@ class NasmX8664Emitter:
         str_labels: dict[str, str],
         flt_labels: dict[int, str],
         trampolines: dict[int, tuple[str, ir.IRFunction]],
+        task_trampolines: dict[int, tuple[str, ir.IRTaskSpawn]],
         lines: list[str],
     ) -> None:
         assert callable(sym)
@@ -565,6 +618,21 @@ class NasmX8664Emitter:
                 case ir.IRVolatileLoad():
                     if instr.dst.startswith("%"):
                         bind_var(instr.dst, instr.scope_id, instr.value_type)
+                case ir.IRTaskSpawn():
+                    if instr.dst.startswith("%"):
+                        bind_var(instr.dst, instr.scope_id, ir.IRTask(inner=instr.result_type))
+                case ir.IRTaskAwait() if instr.dst is not None:
+                    if instr.dst.startswith("%"):
+                        bind_var(instr.dst, instr.scope_id, instr.result_type)
+                case ir.IRDynNew():
+                    if instr.dst.startswith("%"):
+                        bind_var(instr.dst, instr.scope_id, instr.dyn_type)
+                case ir.IRDynCall() if instr.dst is not None:
+                    if instr.dst.startswith("%"):
+                        bind_var(instr.dst, instr.scope_id, instr.return_type)
+                case ir.IRCInlineExpr():
+                    if instr.dst.startswith("%"):
+                        bind_var(instr.dst, instr.scope_id, instr.ir_type)
                 case ir.IRExternalLibCall():
                     if instr.dst.startswith("%"):
                         bind_var(instr.dst, instr.scope_id, instr.return_type)
@@ -1219,6 +1287,61 @@ class NasmX8664Emitter:
                         lines.append("    mov dword [r10], eax")
                     else:
                         lines.append("    mov qword [r10], rax")
+
+                case ir.IRTaskSpawn():
+                    tname, _ti = task_trampolines[id(instr)]
+                    n_args = max(1, len(instr.arg_vars))
+                    lines.append(f"    mov rdi, {n_args}")
+                    lines.append("    mov rsi, 8")
+                    lines.append(f"    call {sym('core_rt_calloc')}")
+                    lines.append(f"    mov qword [rbp - {scratch_sl}], rax")
+                    for a_idx, (av, pt) in enumerate(zip(instr.arg_vars, instr.arg_types, strict=True)):
+                        sl = resolve_slot(av)
+                        lines.append(f"    mov rax, qword [rbp - {sl}]")
+                        lines.append(f"    mov r10, qword [rbp - {scratch_sl}]")
+                        lines.append(f"    mov qword [r10 + {a_idx * 8}], rax")
+                        if ir.is_arc_type(pt):
+                            lines.append("    mov rdi, rax")
+                            lines.append(f"    call {sym('core_rt_retain')}")
+                    lines.append(f"    lea rdi, [rel {sym(tname)}]")
+                    lines.append(f"    mov rsi, qword [rbp - {scratch_sl}]")
+                    lines.append(f"    mov rdx, {1 if ir.is_arc_type(instr.result_type) else 0}")
+                    lines.append(f"    call {sym('core_rt_task_spawn')}")
+                    emit_assign_owned_rax(instr.dst, ir.IRTask(inner=instr.result_type))
+
+                case ir.IRTaskAwait():
+                    emit_load_reg(instr.task_var, "rdi", ir.IRPointer())
+                    lines.append(f"    call {sym('core_rt_task_await')}")
+                    if instr.dst is not None:
+                        emit_unpack_owned(instr.dst, instr.result_type)
+
+                case ir.IRDynNew():
+                    emit_load_reg(instr.data_var, "rdi", instr.data_type)
+                    lines.append(f"    lea rsi, [rel {sym(f'core_vtable_{instr.record_name}_{instr.contract_name}')}]")
+                    lines.append(f"    mov rdx, {1 if ir.is_arc_type(instr.data_type) else 0}")
+                    lines.append(f"    call {sym('core_rt_dyn_new')}")
+                    emit_assign_owned_rax(instr.dst, instr.dyn_type)
+
+                case ir.IRDynCall():
+                    emit_load_reg(instr.dyn_var, "rdi", ir.IRPointer())
+                    lines.append(f"    call {sym('core_rt_dyn_vtable')}")
+                    lines.append(f"    mov rax, qword [rax + {instr.method_index * 8}]")
+                    lines.append(f"    mov qword [rbp - {scratch_sl}], rax")
+                    emit_load_reg(instr.dyn_var, "rdi", ir.IRPointer())
+                    lines.append(f"    call {sym('core_rt_dyn_data')}")
+                    lines.append("    mov rdi, rax")
+                    int_i = 1
+                    xmm_i = 0
+                    for av, at in zip(instr.arg_vars, instr.arg_types, strict=True):
+                        if isinstance(at, ir.IRFloat):
+                            emit_load_reg(av, _XMM_ARG_REGS[xmm_i], at)
+                            xmm_i += 1
+                        else:
+                            emit_load_reg(av, _INT_ARG_REGS[int_i], at)
+                            int_i += 1
+                    lines.append(f"    call qword [rbp - {scratch_sl}]")
+                    if instr.dst is not None:
+                        emit_assign_owned_rax(instr.dst, instr.return_type)
 
                 case ir.IRClosureNew():
                     arc_mask = sum((1 << i) for i, ct in enumerate(instr.capture_types) if ir.is_arc_type(ct))

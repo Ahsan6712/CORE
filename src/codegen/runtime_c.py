@@ -115,6 +115,22 @@ typedef struct {
     uint64_t env_arc_mask;
 } CoreClosure;
 
+typedef struct {
+    void* data;
+    const void** vtable;
+    int64_t data_is_arc;
+} CoreDyn;
+
+typedef struct {
+    pthread_t thread;
+    pthread_mutex_t mu;
+    void* (*runner)(void*);
+    void* arg;
+    int64_t result;
+    int64_t res_is_arc;
+    int64_t joined;
+} CoreTask;
+
 static inline int64_t core_f64_to_bits(double v) {
     int64_t bits;
     memcpy(&bits, &v, sizeof(bits));
@@ -132,6 +148,13 @@ void* core_rt_calloc(int64_t count, int64_t elem_size);
 void core_rt_retain(void* ptr);
 void core_rt_release(void* ptr);
 int64_t core_rt_mem_live_objects(void);
+
+CoreDyn* core_rt_dyn_new(void* data, const void** vtable, int64_t data_is_arc);
+void* core_rt_dyn_data(CoreDyn* d);
+const void** core_rt_dyn_vtable(CoreDyn* d);
+
+CoreTask* core_rt_task_spawn(void* (*runner)(void*), void* arg, int64_t res_is_arc);
+int64_t core_rt_task_await(CoreTask* t);
 
 int64_t core_rt_checked_add(int64_t a, int64_t b);
 int64_t core_rt_checked_sub(int64_t a, int64_t b);
@@ -2499,5 +2522,86 @@ int64_t core_rt_closure_call5(CoreClosure* c, int64_t a0, int64_t a1, int64_t a2
     if (!c || !c->fn_ptr) core_rt_panic("null closure");
     int64_t args[5] = {a0, a1, a2, a3, a4};
     return c->fn_ptr(c->env, args);
+}
+
+/* --- Dynamic Dispatch (Dyn <Contract>) --- */
+
+static void core_dyn_drop(void* ptr) {
+    CoreDyn* d = (CoreDyn*)ptr;
+    if (d->data_is_arc && d->data) {
+        core_rt_release(d->data);
+    }
+}
+
+CoreDyn* core_rt_dyn_new(void* data, const void** vtable, int64_t data_is_arc) {
+    CoreDyn* d = (CoreDyn*)core_arc_alloc(sizeof(CoreDyn), 11, core_dyn_drop);
+    d->data = data;
+    d->vtable = vtable;
+    d->data_is_arc = data_is_arc;
+    if (data_is_arc && data) {
+        core_rt_retain(data);
+    }
+    return d;
+}
+
+void* core_rt_dyn_data(CoreDyn* d) {
+    if (!d) core_rt_panic("null Dyn object");
+    return d->data;
+}
+
+const void** core_rt_dyn_vtable(CoreDyn* d) {
+    if (!d) core_rt_panic("null Dyn object");
+    return d->vtable;
+}
+
+/* --- Async / Await Tasks (Task<T>) --- */
+
+static void* core_task_tramp(void* raw) {
+    CoreTask* t = (CoreTask*)raw;
+    int64_t res = (int64_t)(uintptr_t)t->runner(t->arg);
+    pthread_mutex_lock(&t->mu);
+    t->result = res;
+    pthread_mutex_unlock(&t->mu);
+    return NULL;
+}
+
+static void core_task_drop(void* ptr) {
+    CoreTask* t = (CoreTask*)ptr;
+    if (!t->joined) {
+        pthread_join(t->thread, NULL);
+        t->joined = 1;
+    }
+    if (t->res_is_arc && t->result) {
+        core_rt_release((void*)(uintptr_t)t->result);
+    }
+    pthread_mutex_destroy(&t->mu);
+}
+
+CoreTask* core_rt_task_spawn(void* (*runner)(void*), void* arg, int64_t res_is_arc) {
+    CoreTask* t = (CoreTask*)core_arc_alloc(sizeof(CoreTask), 12, core_task_drop);
+    pthread_mutex_init(&t->mu, NULL);
+    t->runner = runner;
+    t->arg = arg;
+    t->result = 0;
+    t->res_is_arc = res_is_arc;
+    t->joined = 0;
+    if (pthread_create(&t->thread, NULL, core_task_tramp, t) != 0) {
+        pthread_mutex_destroy(&t->mu);
+        core_rt_panic("pthread_create failed for Async Task");
+    }
+    return t;
+}
+
+int64_t core_rt_task_await(CoreTask* t) {
+    if (!t) core_rt_panic("null Task");
+    if (!t->joined) {
+        pthread_join(t->thread, NULL);
+        t->joined = 1;
+    }
+    int64_t r = t->result;
+    if (t->res_is_arc && r) {
+        core_rt_retain((void*)(uintptr_t)r);
+    }
+    return r;
 }
 """

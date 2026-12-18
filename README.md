@@ -72,7 +72,12 @@ Both modes share the same clean indentation-based syntax, type system, and `core
   - `name is expr` and `expr is name` bindings with type inference and mixed `Box` → `Float` promotion.
   - Word math (`plus`, `minus`, `times`, `divided by`), compound assignments (`+=`, `-=`, `*=`, `/=`), `elif`, lowercase English comparisons, and `==` / `!=` / `<=` / `>=`.
   - Compile-time dimensional unit checking (`'km'`, `'per km'`, `'km/h'`, `'m*s'`) and display-unit formatting (`show:[total_cost'aed']`, `show("Total:", total_cost, "aed")`).
-- **Modern Type System**: `Record` (with `Self` methods and `Contract` conformance), tagged `Choice` enums, exhaustive `Match`/`Case`/`Default`, generics, `Option<T>`, `Result<T, E>`, `Try` error propagation, and storable first-class capturing closures (`Fn(...) Returns ...`).
+- **Modern Type System & Concurrency**: `Record` (with `Self` methods and `Contract` conformance), **`Dyn <Contract>`** runtime vtable dynamic dispatch, tagged `Choice` enums, exhaustive `Match`/`Case`/`Default`, generics, `Option<T>`, `Result<T, E>`, `Try` error propagation, **`Async Action` / `Task<T>` / `Await`**, and storable first-class capturing closures (`Fn(...) Returns ...`).
+- **Python, Rust, C/C++17 & Objective-C Interop**:
+  - **Python**: `Py.Eval` / `Py.Exec`, `Import Python lib[...]`, and `corec build --python-ext <name>` to emit in-process importable CPython `.so` extensions.
+  - **Rust & Packages**: `Import Rust lib[...]` and unified `corec pkg add <python|rust> <pkg>` / `corec pkg list` in `core.toml`.
+  - **C & C++17**: `Include <header>`, `CInline "..."`, `CInline<T>("expr")`, and `corec build --cpp` (`clang++ -std=c++17` with full STL/classes/templates).
+  - **Objective-C / macOS**: Built-in `ObjC.Class`, `ObjC.Sel`, `ObjC.NSString`, `ObjC.ToText`, `ObjC.Msg0/1/2`, and `ObjC.AddMethod` (typed ARM64-safe `objc_msgSend`, auto-links `-lobjc -framework Foundation`).
 - **Batteries-Included Runtime**:
   - Recursive **`JsonValue`** parser and builder (`Json.Parse`, `.Get()`, `.At()`, `.Set()`, `.Push()`, `.Stringify()`).
   - **POSIX `Regex`** (`IsMatch`, `Find`, `FindAll`, `Replace`).
@@ -80,7 +85,7 @@ Both modes share the same clean indentation-based syntax, type system, and `core
   - Binary & text file I/O (`File.ReadBytes`, `File.WriteBytes`), `Screen.ReadAll()`, `Sys.ExecOutput`, `Sys.ExecReplace`, `Dir.IsDir`, `Dir.Walk`, TCP/HTTP sockets, and `Net.HttpsGet`.
 - **Bare-Metal & OS Development (`#LOW`)**:
   - `corec build --freestanding --object` compiles with zero `libc`/OS runtime (`-ffreestanding -fno-stack-protector -fno-builtin`, ARC disabled).
-  - `VolatileRead(ptr)` / `VolatileWrite(ptr, val)` for MMIO and hardware registers, plus `--target <triple>` and `--linker-script <linker.ld>`.
+  - `VolatileRead(ptr)` / `VolatileWrite(ptr, val)`, `0x`/`0b` literals, `Section "..."` placement, `--asm stub.asm` linking, `corec asm-bin` (flat 512-byte 16-bit boot sectors), `--target <triple>`, and `--linker-script <linker.ld>`.
   - See [examples/bare_metal_kernel.core](examples/bare_metal_kernel.core).
 - **C-ABI & Systems Interop (`#LOW`)**:
   - `corec build --shared` (`.dylib` / `.so`) and `--object` (`.o`) without `main()`.

@@ -101,6 +101,11 @@ class ASTLowerer:
         self._current_return_type: ir.IRType = ir.IRVoid()
         self._instrs: list[ir.IRInstr] = []
         self._expr_units: dict[str, dict[str, int]] = {}
+        self._includes: list[tuple[str, bool]] = []
+        self._c_preludes: list[str] = []
+        self._dyn_vtables: list[tuple[str, str, tuple[str, ...]]] = []
+        self._dyn_vtables_seen: set[tuple[str, str]] = set()
+        self._async_actions: dict[str, ir.IRType] = {}
 
     def _new_temp(self) -> str:
         self._temp_counter += 1
@@ -195,6 +200,18 @@ class ASTLowerer:
             return ir.IRMutex(inner=self._resolve_type(type_node.inner))
         if isinstance(type_node, ast.ChannelType):
             return ir.IRChannel(inner=self._resolve_type(type_node.inner))
+        if isinstance(type_node, ast.TaskType):
+            return ir.IRTask(inner=self._resolve_type(type_node.inner))
+        if isinstance(type_node, ast.DynType):
+            c_decl = self._contracts.get(type_node.contract_name)
+            if c_decl is None:
+                raise TypeCheckError(f"Unknown Contract '{type_node.contract_name}' in Dyn", type_node.span)
+            m_list: list[tuple[str, tuple[ir.IRType, ...], ir.IRType]] = []
+            for ms in c_decl.methods:
+                pts = tuple(self._resolve_type(p.type_node) for p in ms.params)
+                rt = self._resolve_type(ms.return_type) if ms.return_type is not None else ir.IRVoid()
+                m_list.append((ms.name, pts, rt))
+            return ir.IRDyn(name=f"Dyn<{type_node.contract_name}>", contract_name=type_node.contract_name, methods=tuple(m_list))
         if isinstance(type_node, ast.FnType):
             p_ts = tuple(self._resolve_type(p) for p in type_node.param_types)
             r_t = self._resolve_type(type_node.return_type) if type_node.return_type is not None else ir.IRVoid()
@@ -242,6 +259,10 @@ class ASTLowerer:
     def _types_compatible(self, expected: ir.IRType, actual: ir.IRType) -> bool:
         if expected == actual:
             return True
+        if isinstance(expected, ir.IRDyn) and isinstance(actual, ir.IRRecord):
+            return expected.contract_name in self._record_contracts.get(actual.name, set())
+        if isinstance(expected, ir.IRTask) and isinstance(actual, ir.IRTask):
+            return self._types_compatible(expected.inner, actual.inner)
         if isinstance(expected, ir.IRPointer) and isinstance(actual, ir.IRPointer):
             if isinstance(actual.pointee, ir.IRVoid) or isinstance(expected.pointee, ir.IRVoid):
                 return not expected.mutable or actual.mutable
@@ -374,6 +395,16 @@ class ASTLowerer:
                     continue
                 if isinstance(item, ast.ImportExternalLibStmt):
                     self._external_libs[item.alias] = (item.lang, item.target)
+                    continue
+                if isinstance(item, ast.IncludeStmt):
+                    self._require_low("Include", item.span)
+                    inc_entry = (item.header, item.is_system)
+                    if inc_entry not in self._includes:
+                        self._includes.append(inc_entry)
+                    continue
+                if isinstance(item, ast.CInlineStmt):
+                    self._require_low("CInline", item.span)
+                    self._c_preludes.append(item.code)
                     continue
                 if isinstance(item, (ast.CStructDecl, ast.CUnionDecl)):
                     self._require_low(type(item).__name__[:-4], item.span)
@@ -527,6 +558,9 @@ class ASTLowerer:
             string_pool=list(self._string_pool),
             entry_function=root_entry,
             test_names=test_names,
+            includes=list(self._includes),
+            c_preludes=list(self._c_preludes),
+            dyn_vtables=list(self._dyn_vtables),
         )
 
     def _register_c_layout(self, decl: ast.CStructDecl | ast.CUnionDecl) -> None:
@@ -560,6 +594,8 @@ class ASTLowerer:
             return_type=ret_type,
             origin_mode=self._mode,
         )
+        if act.is_async:
+            self._async_actions[act.name] = ret_type
         self._actions[act.name] = sig
         return sig
 
@@ -1016,6 +1052,8 @@ class ASTLowerer:
             span=act.span,
             is_export=act.is_export,
             is_constructor=act.is_constructor,
+            is_async=act.is_async,
+            section=act.section,
         )
 
     # ------------------------------------------------------------------
@@ -1036,6 +1074,9 @@ class ASTLowerer:
                 self._lower_index_assign(stmt)
             case ast.DerefAssign():
                 self._lower_deref_assign(stmt)
+            case ast.CInlineStmt():
+                self._require_low("CInline", stmt.span)
+                self._instrs.append(ir.IRCInlineStmt(span=stmt.span, scope_id=self._current_scope_id, code=stmt.code))
             case ast.VolatileWrite():
                 self._require_low("VolatileWrite", stmt.span)
                 pv, pt = self._lower_expr(stmt.pointer)
@@ -1060,6 +1101,8 @@ class ASTLowerer:
                 self._lower_break_or_continue(is_break=True, span=stmt.span)
             case ast.ContinueStmt():
                 self._lower_break_or_continue(is_break=False, span=stmt.span)
+            case ast.PassStmt():
+                pass
             case ast.MatchStmt():
                 self._lower_match(stmt)
             case ast.ReturnStmt():
@@ -1221,6 +1264,11 @@ class ASTLowerer:
         if isinstance(var_type, ir.IRPointer):
             self._instrs.append(
                 ir.IRPtrCopy(span=stmt.span, scope_id=self._current_scope_id, dst_ptr=stmt.name, src_ptr=rhs_var)
+            )
+        elif isinstance(var_type, ir.IRDyn) and isinstance(rhs_type, ir.IRRecord):
+            dyn_v = self._box_to_dyn(rhs_var, rhs_type, var_type, stmt.span)
+            self._instrs.append(
+                ir.IRCopy(span=stmt.span, scope_id=self._current_scope_id, dst=stmt.name, src=dyn_v, ir_type=var_type)
             )
         else:
             self._instrs.append(
@@ -1947,6 +1995,9 @@ class ASTLowerer:
             for idx, et in enumerate(elem_types):
                 if not self._types_compatible(expected_type.elem_type, et):
                     raise TypeCheckError(f"List element {idx} expects '{expected_type.elem_type.name}', got '{et.name}'", expr.span)
+                if isinstance(expected_type.elem_type, ir.IRDyn) and isinstance(et, ir.IRRecord):
+                    elem_vars[idx] = self._box_to_dyn(elem_vars[idx], et, expected_type.elem_type, expr.span)
+                    elem_types[idx] = expected_type.elem_type
             dst = self._new_temp()
             self._instrs.append(
                 ir.IRListNew(
@@ -2017,6 +2068,34 @@ class ASTLowerer:
         )
         return dst, map_t
 
+    def _box_to_dyn(self, data_var: str, rec_type: ir.IRRecord, dyn_type: ir.IRDyn, span: SourceSpan) -> str:
+        rec_methods = self._record_methods.get(rec_type.name, {})
+        wrappers: list[str] = []
+        for m_name, _pts, _rt in dyn_type.methods:
+            m_sig = rec_methods.get(m_name)
+            if m_sig is None:
+                raise TypeCheckError(f"Record '{rec_type.name}' missing method '{m_name}' for Contract '{dyn_type.contract_name}'", span)
+            wrappers.append(m_sig.mangled_name)
+        key = (rec_type.name, dyn_type.contract_name)
+        if key not in self._dyn_vtables_seen:
+            self._dyn_vtables_seen.add(key)
+            self._dyn_vtables.append((rec_type.name, dyn_type.contract_name, tuple(wrappers)))
+        dst = self._new_temp()
+        self._instrs.append(
+            ir.IRDynNew(
+                span=span,
+                scope_id=self._current_scope_id,
+                dst=dst,
+                data_var=data_var,
+                data_type=rec_type,
+                record_name=rec_type.name,
+                contract_name=dyn_type.contract_name,
+                wrapper_names=tuple(wrappers),
+                dyn_type=dyn_type,
+            )
+        )
+        return dst
+
     def _lower_action_call(self, sig: _ActionSig, args: tuple[ast.Expr, ...], span: SourceSpan) -> tuple[str, ir.IRType]:
         if self._mode == CoreMode.HIGH and sig.origin_mode == CoreMode.LOW:
             if sig.return_type.is_low_only or any(pt.is_low_only for _, pt in sig.params):
@@ -2030,23 +2109,43 @@ class ASTLowerer:
                 span,
             )
         arg_vars: list[str] = []
+        arg_types: list[ir.IRType] = []
         for idx, arg in enumerate(args):
             av, at = self._lower_expr(arg, expected_type=sig.params[idx][1])
             if not self._types_compatible(sig.params[idx][1], at):
                 raise TypeCheckError(f"Argument {idx + 1} type mismatch calling '{sig.name}'", arg.span)
+            if isinstance(sig.params[idx][1], ir.IRDyn) and isinstance(at, ir.IRRecord):
+                av = self._box_to_dyn(av, at, sig.params[idx][1], arg.span)
+                at = sig.params[idx][1]
             arg_vars.append(av)
-        dst = None if isinstance(sig.return_type, ir.IRVoid) else self._new_temp()
+            arg_types.append(at)
+        if sig.name in self._async_actions:
+            dst = self._new_temp()
+            task_t = ir.IRTask(inner=sig.return_type)
+            self._instrs.append(
+                ir.IRTaskSpawn(
+                    span=span,
+                    scope_id=self._current_scope_id,
+                    dst=dst,
+                    fn_name=sig.mangled_name,
+                    arg_vars=tuple(arg_vars),
+                    arg_types=tuple(arg_types),
+                    result_type=sig.return_type,
+                )
+            )
+            return dst, task_t
+        dst_opt = None if isinstance(sig.return_type, ir.IRVoid) else self._new_temp()
         self._instrs.append(
             ir.IRCall(
                 span=span,
                 scope_id=self._current_scope_id,
                 callee=sig.mangled_name,
                 args=tuple(arg_vars),
-                dst=dst,
+                dst=dst_opt,
                 return_type=sig.return_type,
             )
         )
-        return (dst or ""), sig.return_type
+        return (dst_opt or ""), sig.return_type
 
     def _lower_expr(self, expr: ast.Expr, expected_type: ir.IRType | None = None) -> tuple[str, ir.IRType]:
         match expr:
@@ -2373,6 +2472,23 @@ class ASTLowerer:
                     self._instrs.append(ir.IRLogicOp(span=expr.span, scope_id=self._current_scope_id, op="Not", dst=dst, operands=(op_var,)))
                     return dst, ir.IRTruth()
                 raise TypeCheckError(f"Unknown unary op '{expr.op}'", expr.span)
+            case ast.AwaitExpr():
+                tv, tt = self._lower_expr(expr.expr)
+                if not isinstance(tt, ir.IRTask):
+                    raise TypeCheckError(f"'Await' expects Task<T>, got '{tt.name}'", expr.expr.span)
+                dst = None if isinstance(tt.inner, ir.IRVoid) else self._new_temp()
+                self._instrs.append(
+                    ir.IRTaskAwait(span=expr.span, scope_id=self._current_scope_id, dst=dst, task_var=tv, result_type=tt.inner)
+                )
+                return (dst or ""), tt.inner
+            case ast.CInlineExpr():
+                self._require_low("CInline", expr.span)
+                res_t = self._resolve_type(expr.type_node)
+                dst = self._new_temp()
+                self._instrs.append(
+                    ir.IRCInlineExpr(span=expr.span, scope_id=self._current_scope_id, dst=dst, code=expr.code, ir_type=res_t)
+                )
+                return dst, res_t
             case ast.VolatileRead():
                 self._require_low("VolatileRead", expr.span)
                 pv, pt = self._lower_expr(expr.pointer)
@@ -2472,7 +2588,7 @@ class ASTLowerer:
             case ast.MethodCall():
                 return self._lower_method_call(expr, expected_type=expected_type)
             case ast.ActionCall():
-                if expr.callee in ("Show", "show"):
+                if expr.callee in ("Show", "show", "Print", "print"):
                     return self._emit_screen_write(expr.args, expr.span)
                 fn_sym = self._lookup_var(expr.callee, expr.span)
                 if fn_sym is not None and isinstance(fn_sym.ir_type, ir.IRFn):
@@ -2758,6 +2874,10 @@ class ASTLowerer:
                 )
                 return dst, ret_type
 
+            if rec == "Py":
+                return self._lower_py_call(meth, args, expr.span)
+            if rec == "ObjC":
+                return self._lower_objc_call(meth, args, expr.span)
             if rec == "Screen" and meth == "Write":
                 return self._emit_screen_write(args, expr.span)
             if rec == "Screen" and meth == "ReadAll" and len(args) == 0:
@@ -3005,6 +3125,32 @@ class ASTLowerer:
                     ir.IRCall(span=expr.span, scope_id=self._current_scope_id, callee=m_sig.mangled_name, args=tuple(call_vars), dst=dst, return_type=m_sig.return_type)
                 )
                 return (dst or ""), m_sig.return_type
+        if isinstance(recv_type, ir.IRDyn):
+            for m_idx, (m_name, m_pts, m_rt) in enumerate(recv_type.methods):
+                if m_name == meth:
+                    if len(args) != len(m_pts):
+                        raise TypeCheckError(f"Dyn method '{recv_type.contract_name}.{meth}' expects {len(m_pts)} argument(s), got {len(args)}", expr.span)
+                    c_vars: list[str] = []
+                    for a_i, (a_e, p_t) in enumerate(zip(args, m_pts, strict=True)):
+                        av, at = self._lower_expr(a_e, expected_type=p_t)
+                        if not self._types_compatible(p_t, at):
+                            raise TypeCheckError(f"Arg {a_i + 1} type mismatch calling '{recv_type.contract_name}.{meth}'", a_e.span)
+                        c_vars.append(av)
+                    dst = None if isinstance(m_rt, ir.IRVoid) else self._new_temp()
+                    self._instrs.append(
+                        ir.IRDynCall(
+                            span=expr.span,
+                            scope_id=self._current_scope_id,
+                            dst=dst,
+                            dyn_var=recv_var,
+                            method_index=m_idx,
+                            arg_vars=tuple(c_vars),
+                            arg_types=m_pts,
+                            return_type=m_rt,
+                        )
+                    )
+                    return (dst or ""), m_rt
+            raise TypeCheckError(f"Contract '{recv_type.contract_name}' has no method '{meth}'", expr.span)
         if isinstance(recv_type, ir.IRText):
             if meth in ("Length", "Len") and len(args) == 0:
                 dst = self._new_temp()
@@ -3366,7 +3512,7 @@ class ASTLowerer:
         span: SourceSpan,
     ) -> tuple[str, ir.IRType] | None:
         key = name.lower()
-        if key == "ask":
+        if key in ("ask", "input"):
             if len(args) == 0:
                 pv = self._new_temp()
                 self._intern_string("")
@@ -3862,6 +4008,103 @@ class ASTLowerer:
         self._instrs.append(ir.IRJump(span=span, scope_id=self._current_scope_id, target_label=head_lbl))
         self._instrs.append(ir.IRLabel(span=span, scope_id=self._current_scope_id, name=exit_lbl))
         return acc_v, acc_t
+
+    def _lower_py_call(self, meth: str, args: tuple[ast.Expr, ...], span: SourceSpan) -> tuple[str, ir.IRType]:
+        if meth == "Eval" and len(args) == 1:
+            cv, ct = self._lower_expr(args[0])
+            if not isinstance(ct, ir.IRText):
+                raise TypeCheckError("Py.Eval expects Text expression", args[0].span)
+            dst = self._new_temp()
+            self._instrs.append(
+                ir.IRExternalLibCall(
+                    span=span,
+                    scope_id=self._current_scope_id,
+                    lang="python",
+                    target="__core_py__",
+                    function_name="eval",
+                    arg_vars=(cv,),
+                    arg_types=(ir.IRText(),),
+                    dst=dst,
+                    return_type=ir.IRText(),
+                )
+            )
+            return dst, ir.IRText()
+        if meth == "Exec" and len(args) == 1:
+            cv, ct = self._lower_expr(args[0])
+            if not isinstance(ct, ir.IRText):
+                raise TypeCheckError("Py.Exec expects Text code", args[0].span)
+            dst = self._new_temp()
+            self._instrs.append(
+                ir.IRExternalLibCall(
+                    span=span,
+                    scope_id=self._current_scope_id,
+                    lang="python",
+                    target="__core_py__",
+                    function_name="exec",
+                    arg_vars=(cv,),
+                    arg_types=(ir.IRText(),),
+                    dst=dst,
+                    return_type=ir.IRTruth(),
+                )
+            )
+            return dst, ir.IRTruth()
+        raise TypeCheckError(f"Invalid Py.{meth} call or argument count", span)
+
+    def _lower_objc_call(self, meth: str, args: tuple[ast.Expr, ...], span: SourceSpan) -> tuple[str, ir.IRType]:
+        self._require_low(f"ObjC.{meth}", span)
+        void_ptr = ir.IRPointer(pointee=ir.IRFixedInt(name="Byte", byte_size=1, alignment=1, is_low_only=True, signed=False))
+        if meth in ("Class", "Sel") and len(args) == 1:
+            nv, nt = self._lower_expr(args[0])
+            if not isinstance(nt, ir.IRText):
+                raise TypeCheckError(f"ObjC.{meth} expects Text", args[0].span)
+            fn_n = "core_objc_class" if meth == "Class" else "core_objc_sel"
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn=fn_n, args=(nv,), arg_types=(ir.IRText(),), dst=dst, return_type=void_ptr))
+            return dst, void_ptr
+        if meth == "NSString" and len(args) == 1:
+            tv, tt = self._lower_expr(args[0])
+            if not isinstance(tt, ir.IRText):
+                raise TypeCheckError("ObjC.NSString expects Text", args[0].span)
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn="core_objc_nsstring", args=(tv,), arg_types=(ir.IRText(),), dst=dst, return_type=void_ptr))
+            return dst, void_ptr
+        if meth == "ToText" and len(args) == 1:
+            ov, ot = self._lower_expr(args[0])
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn="core_objc_to_text", args=(ov,), arg_types=(void_ptr,), dst=dst, return_type=ir.IRText()))
+            return dst, ir.IRText()
+        if meth == "Msg0" and len(args) == 2:
+            ov, _ = self._lower_expr(args[0])
+            sv, _ = self._lower_expr(args[1])
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn="core_objc_msg0", args=(ov, sv), arg_types=(void_ptr, void_ptr), dst=dst, return_type=void_ptr))
+            return dst, void_ptr
+        if meth == "Msg1" and len(args) == 3:
+            ov, _ = self._lower_expr(args[0])
+            sv, _ = self._lower_expr(args[1])
+            a0, _ = self._lower_expr(args[2])
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn="core_objc_msg1", args=(ov, sv, a0), arg_types=(void_ptr, void_ptr, void_ptr), dst=dst, return_type=void_ptr))
+            return dst, void_ptr
+        if meth == "Msg2" and len(args) == 4:
+            ov, _ = self._lower_expr(args[0])
+            sv, _ = self._lower_expr(args[1])
+            a0, _ = self._lower_expr(args[2])
+            a1, _ = self._lower_expr(args[3])
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn="core_objc_msg2", args=(ov, sv, a0, a1), arg_types=(void_ptr, void_ptr, void_ptr, void_ptr), dst=dst, return_type=void_ptr))
+            return dst, void_ptr
+        if meth == "AddMethod" and len(args) == 4:
+            cv, _ = self._lower_expr(args[0])
+            sv, _ = self._lower_expr(args[1])
+            iv, _ = self._lower_expr(args[2])
+            tv, tt = self._lower_expr(args[3])
+            if not isinstance(tt, ir.IRText):
+                raise TypeCheckError("ObjC.AddMethod types arg must be Text", args[3].span)
+            dst = self._new_temp()
+            self._instrs.append(ir.IRRuntimeCall(span=span, scope_id=self._current_scope_id, runtime_fn="core_objc_add_method", args=(cv, sv, iv, tv), arg_types=(void_ptr, void_ptr, void_ptr, ir.IRText()), dst=dst, return_type=ir.IRTruth()))
+            return dst, ir.IRTruth()
+        raise TypeCheckError(f"Invalid ObjC.{meth} call or argument count", span)
 
     def _lower_file_call(self, meth: str, args: tuple[ast.Expr, ...], span: SourceSpan) -> tuple[str, ir.IRType]:
         if meth == "ReadBytes" and len(args) == 1:

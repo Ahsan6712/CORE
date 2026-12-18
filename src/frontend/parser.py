@@ -50,6 +50,8 @@ _CONTAINER_TYPE_TOKENS: frozenset[TokenType] = frozenset(
         TokenType.RESULT,
         TokenType.MUTEX,
         TokenType.CHANNEL,
+        TokenType.TASK,
+        TokenType.DYN,
     }
 )
 
@@ -60,6 +62,8 @@ _RELATIONAL_TOKENS: dict[TokenType, str] = {
     TokenType.IS_AT_MOST: "Is At Most",
     TokenType.IS_EQUAL_TO: "Is Equal To",
     TokenType.IS_NOT_EQUAL_TO: "Is Not Equal To",
+    TokenType.LT: "Is Less Than",
+    TokenType.GT: "Is Greater Than",
 }
 
 
@@ -106,19 +110,19 @@ class Parser:
         """Parse an entire CORE module, requiring #HIGH or #LOW at the very beginning."""
         self._consume_newlines()
         first = self._peek()
+        has_directive = False
         if first.type == TokenType.ATTR_HIGH:
             mode = CoreMode.HIGH
             self._advance()
+            has_directive = True
         elif first.type == TokenType.ATTR_LOW:
             mode = CoreMode.LOW
             self._advance()
+            has_directive = True
         else:
-            raise ModeDirectiveError(
-                "Every CORE file must begin with '#HIGH' or '#LOW' at the very beginning of the file",
-                first.span,
-            )
+            mode = CoreMode.HIGH
 
-        if self._peek().type != TokenType.EOF:
+        if has_directive and self._peek().type != TokenType.EOF:
             self._expect(TokenType.NEWLINE, "Expected newline after file mode attribute (#HIGH / #LOW)")
         self._consume_newlines()
 
@@ -137,14 +141,31 @@ class Parser:
             )
         if tok.type == TokenType.IMPORT:
             return self._parse_import_stmt()
+        if tok.type == TokenType.IDENT and tok.lexeme == "Include":
+            return self._parse_include_stmt()
+        if tok.type == TokenType.IDENT and tok.lexeme == "CInline" and self._peek(1).type == TokenType.STRING_LIT:
+            ci_tok = self._advance()
+            code_tok = self._expect(TokenType.STRING_LIT, "Expected C/C++ code string after CInline")
+            self._expect(TokenType.NEWLINE, "Expected newline after CInline")
+            return ast.CInlineStmt(span=ci_tok.span, code=str(code_tok.literal))
+        section_name: str | None = None
+        if tok.type == TokenType.IDENT and tok.lexeme == "Section" and self._peek(1).type == TokenType.STRING_LIT:
+            self._advance()
+            section_name = str(self._advance().literal)
+            tok = self._peek()
+        if tok.type == TokenType.ASYNC and self._peek(1).type == TokenType.ACTION:
+            self._advance()
+            return self._parse_action_decl(is_async=True, section=section_name)
         if tok.type == TokenType.ACTION:
-            return self._parse_action_decl()
+            return self._parse_action_decl(section=section_name)
         if tok.type == TokenType.IDENT and tok.lexeme == "Export" and self._peek(1).type == TokenType.ACTION:
             self._advance()
-            return self._parse_action_decl(is_export=True)
+            return self._parse_action_decl(is_export=True, section=section_name)
         if tok.type == TokenType.IDENT and tok.lexeme == "Constructor" and self._peek(1).type == TokenType.ACTION:
             self._advance()
-            return self._parse_action_decl(is_constructor=True)
+            return self._parse_action_decl(is_constructor=True, section=section_name)
+        if section_name is not None:
+            raise ParseError("Expected Action, Export Action, or Constructor Action after Section \"...\"", tok.span)
         if tok.type == TokenType.RECORD:
             return self._parse_record_decl()
         if tok.type == TokenType.CHOICE:
@@ -236,6 +257,23 @@ class Parser:
                     return self._peek(offset + 1).type != TokenType.FAT_ARROW
             offset += 1
 
+    def _looks_like_generic_expr_call(self) -> bool:
+        if self._peek(0).type != TokenType.LT:
+            return False
+        depth = 0
+        offset = 0
+        while True:
+            tok = self._peek(offset)
+            if tok.type in (TokenType.EOF, TokenType.NEWLINE, TokenType.COLON):
+                return False
+            if tok.type == TokenType.LT:
+                depth += 1
+            elif tok.type == TokenType.GT:
+                depth -= 1
+                if depth == 0:
+                    return self._peek(offset + 1).type in (TokenType.LPAREN, TokenType.DOT)
+            offset += 1
+
     def _looks_like_generic_var_decl(self) -> bool:
         if self._peek(0).type != TokenType.IDENT or self._peek(1).type != TokenType.LT:
             return False
@@ -294,7 +332,32 @@ class Parser:
         body = self._parse_block()
         return ast.TestDecl(span=t_tok.span, name=str(name_tok.literal), body=body)
 
-    def _parse_action_decl(self, *, is_export: bool = False, is_constructor: bool = False) -> ast.ActionDecl:
+    def _parse_include_stmt(self) -> ast.IncludeStmt:
+        inc_tok = self._advance()  # Include
+        tok = self._peek()
+        if tok.type == TokenType.STRING_LIT:
+            self._advance()
+            header = str(tok.literal)
+            self._expect(TokenType.NEWLINE, "Expected newline after Include")
+            return ast.IncludeStmt(span=inc_tok.span, header=header, is_system=False)
+        if tok.type == TokenType.LT:
+            self._advance()
+            parts: list[str] = []
+            while self._peek().type not in (TokenType.GT, TokenType.NEWLINE, TokenType.EOF):
+                parts.append(self._advance().lexeme)
+            self._expect(TokenType.GT, "Expected '>' closing Include <...>")
+            self._expect(TokenType.NEWLINE, "Expected newline after Include <...>")
+            return ast.IncludeStmt(span=inc_tok.span, header="".join(parts), is_system=True)
+        raise ParseError("Expected \"header.h\" or <header.h> after Include", tok.span)
+
+    def _parse_action_decl(
+        self,
+        *,
+        is_export: bool = False,
+        is_constructor: bool = False,
+        is_async: bool = False,
+        section: str | None = None,
+    ) -> ast.ActionDecl:
         start_tok = self._expect(TokenType.ACTION)
         name_tok = self._expect(TokenType.IDENT, "Expected Action name")
         type_params = self._parse_type_params()
@@ -314,7 +377,12 @@ class Parser:
         if self._match(TokenType.RETURNS) is not None:
             return_type = self._parse_type_ref()
 
-        body = self._parse_block()
+        if self._match(TokenType.FAT_ARROW) is not None:
+            ret_expr = self._parse_expr()
+            self._expect(TokenType.NEWLINE, "Expected newline after one-line Action body")
+            body: tuple[ast.Stmt, ...] = (ast.ReturnStmt(span=ret_expr.span, value=ret_expr),)
+        else:
+            body = self._parse_block()
         return ast.ActionDecl(
             span=start_tok.span,
             name=name_tok.lexeme,
@@ -324,6 +392,8 @@ class Parser:
             type_params=type_params,
             is_export=is_export,
             is_constructor=is_constructor,
+            is_async=is_async,
+            section=section,
         )
 
     def _parse_c_layout_decl(self) -> ast.CStructDecl | ast.CUnionDecl:
@@ -512,6 +582,16 @@ class Parser:
             inner = self._parse_type_ref()
             self._expect(TokenType.GT, "Expected '>' closing Channel<...>")
             return ast.ChannelType(span=tok.span, inner=inner)
+        if tok.type == TokenType.TASK:
+            self._advance()
+            self._expect(TokenType.LT, "Expected '<' after 'Task'")
+            inner = self._parse_type_ref()
+            self._expect(TokenType.GT, "Expected '>' closing Task<...>")
+            return ast.TaskType(span=tok.span, inner=inner)
+        if tok.type == TokenType.DYN:
+            self._advance()
+            c_tok = self._expect(TokenType.IDENT, "Expected Contract name after 'Dyn'")
+            return ast.DynType(span=tok.span, contract_name=c_tok.lexeme)
         if tok.type == TokenType.FN:
             self._advance()
             self._expect(TokenType.LPAREN, "Expected '(' after 'Fn' in type")
@@ -565,6 +645,17 @@ class Parser:
                 c_tok = self._advance()
                 self._expect(TokenType.NEWLINE, "Expected newline after Continue")
                 return ast.ContinueStmt(span=c_tok.span)
+            case TokenType.PASS:
+                p_tok = self._advance()
+                self._expect(TokenType.NEWLINE, "Expected newline after Pass")
+                return ast.PassStmt(span=p_tok.span)
+            case TokenType.LET:
+                l_tok = self._advance()
+                n_tok = self._expect(TokenType.IDENT, "Expected variable name after 'Let'")
+                self._expect(TokenType.ASSIGN, "Expected '=' after variable name in 'Let'")
+                init_e = self._parse_expr()
+                self._expect(TokenType.NEWLINE, "Expected newline after 'Let' declaration")
+                return ast.VarDecl(span=l_tok.span, type_node=None, name=n_tok.lexeme, initializer=init_e)
             case TokenType.MATCH:
                 return self._parse_match_stmt()
             case TokenType.RETURN:
@@ -655,6 +746,11 @@ class Parser:
                 self._expect(TokenType.RPAREN, "Expected ')' closing Check(...)")
                 self._expect(TokenType.NEWLINE, "Expected newline after Check(...)")
                 return ast.AssertStmt(span=a_tok.span, condition=cond_e, message=msg_e)
+            case TokenType.IDENT if tok.lexeme == "CInline" and self._peek(1).type == TokenType.STRING_LIT:
+                ci_tok = self._advance()
+                code_tok = self._expect(TokenType.STRING_LIT, "Expected C/C++ code string after CInline")
+                self._expect(TokenType.NEWLINE, "Expected newline after CInline")
+                return ast.CInlineStmt(span=ci_tok.span, code=str(code_tok.literal))
             case TokenType.IDENT if tok.lexeme == "VolatileWrite" and self._peek(1).type == TokenType.LPAREN:
                 vw_tok = self._advance()
                 self._expect(TokenType.LPAREN, "Expected '(' after VolatileWrite")
@@ -682,6 +778,11 @@ class Parser:
                 self._expect(TokenType.RPAREN, "Expected ')' closing Check(...)")
                 self._expect(TokenType.NEWLINE, "Expected newline after Check(...)")
                 return ast.AssertStmt(span=a_tok.span, condition=cond_e, message=msg_e)
+            case TokenType.IDENT if tok.lexeme == "CInline" and self._peek(1).type == TokenType.STRING_LIT:
+                ci_tok = self._advance()
+                code_tok = self._expect(TokenType.STRING_LIT, "Expected C/C++ code string after CInline")
+                self._expect(TokenType.NEWLINE, "Expected newline after CInline")
+                return ast.CInlineStmt(span=ci_tok.span, code=str(code_tok.literal))
             case TokenType.IDENT if tok.lexeme == "VolatileWrite" and self._peek(1).type == TokenType.LPAREN:
                 vw_tok = self._advance()
                 self._expect(TokenType.LPAREN, "Expected '(' after VolatileWrite")
@@ -1071,6 +1172,7 @@ class Parser:
             TokenType.MINUS_ASSIGN: "-",
             TokenType.STAR_ASSIGN: "*",
             TokenType.SLASH_ASSIGN: "/",
+            TokenType.PERCENT_ASSIGN: "%",
         }
         if self._peek().type in compound_ops:
             op_sym = compound_ops[self._advance().type]
@@ -1213,6 +1315,10 @@ class Parser:
             self._advance()
             inner = self._parse_unary()
             return ast.TryExpr(span=tok.span, expr=inner)
+        if tok.type == TokenType.AWAIT:
+            self._advance()
+            inner = self._parse_unary()
+            return ast.AwaitExpr(span=tok.span, expr=inner)
         return self._parse_postfix()
 
     def _parse_postfix(self) -> ast.Expr:
@@ -1235,9 +1341,26 @@ class Parser:
                 else:
                     expr = ast.FieldAccess(span=expr.span, base=expr, field_name=member_tok.lexeme)
             elif self._match(TokenType.LBRACKET) is not None:
-                idx = self._parse_expr()
-                self._expect(TokenType.RBRACKET, "Expected ']' after index expression")
-                expr = ast.IndexAccess(span=expr.span, collection=expr, index=idx)
+                if self._match(TokenType.COLON) is not None:
+                    start_e: ast.Expr = ast.IntLit(span=expr.span, value=0)
+                    if self._match(TokenType.RBRACKET) is not None:
+                        end_e: ast.Expr = ast.MethodCall(span=expr.span, receiver=expr, method="Length", args=())
+                    else:
+                        end_e = self._parse_expr()
+                        self._expect(TokenType.RBRACKET, "Expected ']' after slice end")
+                    expr = ast.MethodCall(span=expr.span, receiver=expr, method="Slice", args=(start_e, end_e))
+                else:
+                    idx = self._parse_expr()
+                    if self._match(TokenType.COLON) is not None:
+                        if self._match(TokenType.RBRACKET) is not None:
+                            end_e = ast.MethodCall(span=expr.span, receiver=expr, method="Length", args=())
+                        else:
+                            end_e = self._parse_expr()
+                            self._expect(TokenType.RBRACKET, "Expected ']' after slice end")
+                        expr = ast.MethodCall(span=expr.span, receiver=expr, method="Slice", args=(idx, end_e))
+                    else:
+                        self._expect(TokenType.RBRACKET, "Expected ']' after index expression")
+                        expr = ast.IndexAccess(span=expr.span, collection=expr, index=idx)
             else:
                 break
         return expr
@@ -1311,12 +1434,12 @@ class Parser:
                 return ast.VarRef(span=tok.span, name="Map")
             case TokenType.MUTEX:
                 self._advance()
-                if self._peek().type == TokenType.LT:
+                if self._peek().type == TokenType.LT and self._looks_like_generic_expr_call():
                     return ast.GenericTypeRef(span=tok.span, name="Mutex", type_args=self._parse_type_args())
                 return ast.VarRef(span=tok.span, name="Mutex")
             case TokenType.CHANNEL:
                 self._advance()
-                if self._peek().type == TokenType.LT:
+                if self._peek().type == TokenType.LT and self._looks_like_generic_expr_call():
                     return ast.GenericTypeRef(span=tok.span, name="Channel", type_args=self._parse_type_args())
                 return ast.VarRef(span=tok.span, name="Channel")
             case TokenType.SOME:
@@ -1450,6 +1573,14 @@ class Parser:
                 )
             case TokenType.IDENT:
                 self._advance()
+                if tok.lexeme == "CInline" and self._peek().type == TokenType.LT:
+                    t_args = self._parse_type_args()
+                    if len(t_args) != 1:
+                        raise ParseError("CInline<T>(...) expects exactly 1 type argument", tok.span)
+                    self._expect(TokenType.LPAREN, "Expected '(' after CInline<T>")
+                    code_tok = self._expect(TokenType.STRING_LIT, "Expected C/C++ expression string inside CInline<T>(...)")
+                    self._expect(TokenType.RPAREN, "Expected ')' closing CInline<T>(...)")
+                    return ast.CInlineExpr(span=tok.span, type_node=t_args[0], code=str(code_tok.literal))
                 if tok.lexeme == "VolatileRead" and self._match(TokenType.LPAREN) is not None:
                     ptr_e = self._parse_expr()
                     self._expect(TokenType.RPAREN, "Expected ')' closing VolatileRead(...)")
@@ -1462,7 +1593,7 @@ class Parser:
                     ptr_expr = self._parse_expr()
                     self._expect(TokenType.RPAREN, "Expected ')' closing Val(...)")
                     return ast.Deref(span=tok.span, pointer=ptr_expr)
-                if self._peek().type == TokenType.LT:
+                if self._peek().type == TokenType.LT and self._looks_like_generic_expr_call():
                     t_args = self._parse_type_args()
                     if self._match(TokenType.LPAREN) is not None:
                         args = self._parse_arg_list()

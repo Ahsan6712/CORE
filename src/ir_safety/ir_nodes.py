@@ -197,6 +197,25 @@ class IRFn(IRType):
     is_low_only: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class IRTask(IRType):
+    name: str = "Task"
+    byte_size: int = 8
+    alignment: int = 8
+    is_low_only: bool = False
+    inner: IRType = field(default_factory=IRVoid)
+
+
+@dataclass(frozen=True, slots=True)
+class IRDyn(IRType):
+    name: str = "Dyn"
+    byte_size: int = 8
+    alignment: int = 8
+    is_low_only: bool = False
+    contract_name: str = ""
+    methods: tuple[tuple[str, tuple[IRType, ...], IRType], ...] = ()
+
+
 def is_arc_type(t: IRType) -> bool:
     """Return True if `t` is a heap-allocated ARC-managed CORE handle."""
     return isinstance(
@@ -214,6 +233,8 @@ def is_arc_type(t: IRType) -> bool:
             IRMutex,
             IRChannel,
             IRFn,
+            IRTask,
+            IRDyn,
         ),
     )
 
@@ -852,6 +873,55 @@ class IRCallExternal(IRInstr):
 
 
 @dataclass(frozen=True, slots=True)
+class IRTaskSpawn(IRInstr):
+    dst: str
+    fn_name: str
+    arg_vars: tuple[str, ...]
+    arg_types: tuple[IRType, ...]
+    result_type: IRType
+
+
+@dataclass(frozen=True, slots=True)
+class IRTaskAwait(IRInstr):
+    dst: str | None
+    task_var: str
+    result_type: IRType
+
+
+@dataclass(frozen=True, slots=True)
+class IRDynNew(IRInstr):
+    dst: str
+    data_var: str
+    data_type: IRType
+    record_name: str
+    contract_name: str
+    wrapper_names: tuple[str, ...]
+    dyn_type: IRDyn
+
+
+@dataclass(frozen=True, slots=True)
+class IRDynCall(IRInstr):
+    dst: str | None
+    dyn_var: str
+    method_index: int
+    arg_vars: tuple[str, ...]
+    arg_types: tuple[IRType, ...]
+    return_type: IRType
+
+
+@dataclass(frozen=True, slots=True)
+class IRCInlineStmt(IRInstr):
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
+class IRCInlineExpr(IRInstr):
+    dst: str
+    code: str
+    ir_type: IRType
+
+
+@dataclass(frozen=True, slots=True)
 class IRExternalLibCall(IRInstr):
     """Call to an imported Python or Rust library function."""
 
@@ -876,6 +946,8 @@ class IRFunction:
     span: SourceSpan
     is_export: bool = False
     is_constructor: bool = False
+    is_async: bool = False
+    section: str | None = None
 
 
 @dataclass(slots=True)
@@ -889,3 +961,6 @@ class IRModule:
     string_pool: list[str]
     entry_function: str | None = None
     test_names: list[str] = field(default_factory=list)
+    includes: list[tuple[str, bool]] = field(default_factory=list)
+    c_preludes: list[str] = field(default_factory=list)
+    dyn_vtables: list[tuple[str, str, tuple[str, ...]]] = field(default_factory=list)

@@ -75,6 +75,7 @@ class TokenType(StrEnum):
     MINUS_ASSIGN = "MINUS_ASSIGN"
     STAR_ASSIGN = "STAR_ASSIGN"
     SLASH_ASSIGN = "SLASH_ASSIGN"
+    PERCENT_ASSIGN = "PERCENT_ASSIGN"
     FAT_ARROW = "FAT_ARROW"
 
     # Arithmetic operators
@@ -105,6 +106,10 @@ class TokenType(StrEnum):
     RESULT = "RESULT"
     MUTEX = "MUTEX"
     CHANNEL = "CHANNEL"
+    TASK = "TASK"
+    DYN = "DYN"
+    ASYNC = "ASYNC"
+    AWAIT = "AWAIT"
     SOME = "SOME"
     NONE = "NONE"
     OK = "OK"
@@ -124,6 +129,8 @@ class TokenType(StrEnum):
     ELIF = "ELIF"
     OTHERWISE = "OTHERWISE"
     ELSE = "ELSE"
+    LET = "LET"
+    PASS = "PASS"
     ACTION = "ACTION"
     RETURNS = "RETURNS"
     RETURN = "RETURN"
@@ -205,6 +212,10 @@ KEYWORDS: dict[str, TokenType] = {
     "Result": TokenType.RESULT,
     "Mutex": TokenType.MUTEX,
     "Channel": TokenType.CHANNEL,
+    "Task": TokenType.TASK,
+    "Dyn": TokenType.DYN,
+    "Async": TokenType.ASYNC,
+    "Await": TokenType.AWAIT,
     "Some": TokenType.SOME,
     "None": TokenType.NONE,
     "Ok": TokenType.OK,
@@ -232,6 +243,10 @@ KEYWORDS: dict[str, TokenType] = {
     "If": TokenType.IF,
     "Otherwise": TokenType.OTHERWISE,
     "Else": TokenType.ELSE,
+    "Let": TokenType.LET,
+    "Var": TokenType.LET,
+    "Pass": TokenType.PASS,
+    "Def": TokenType.ACTION,
     "Action": TokenType.ACTION,
     "Returns": TokenType.RETURNS,
     "Return": TokenType.RETURN,
@@ -306,6 +321,15 @@ CI_KEYWORDS: dict[str, TokenType] = {
     "plus": TokenType.PLUS,
     "minus": TokenType.MINUS,
     "contains": TokenType.CONTAINS,
+    "let": TokenType.LET,
+    "var": TokenType.LET,
+    "pass": TokenType.PASS,
+    "def": TokenType.ACTION,
+    "record": TokenType.RECORD,
+    "choice": TokenType.CHOICE,
+    "match": TokenType.MATCH,
+    "case": TokenType.CASE,
+    "default": TokenType.DEFAULT,
 }
 
 

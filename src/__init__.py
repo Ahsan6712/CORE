@@ -41,11 +41,19 @@ def _compile_units(
     test_mode: bool = False,
     emit_main: bool = True,
     freestanding: bool = False,
+    cpp: bool = False,
+    python_ext_name: str | None = None,
 ) -> CompilationResult:
     ir_module = ASTLowerer().lower_units(units, test_mode=test_mode)
     verification = OwnershipTracker().verify(ir_module)
-    c_code = C11Backend().emit(ir_module, emit_main=emit_main, freestanding=freestanding)
-    nasm_code = NasmX8664Emitter().emit(ir_module, fmt=nasm_format)
+    c_code = C11Backend().emit(
+        ir_module,
+        emit_main=emit_main,
+        freestanding=freestanding,
+        cpp=cpp,
+        python_ext_name=python_ext_name,
+    )
+    nasm_code = "" if (cpp or freestanding or python_ext_name) else NasmX8664Emitter().emit(ir_module, fmt=nasm_format)
     root = units[-1]
     return CompilationResult(
         mode=root.program.mode,
@@ -68,10 +76,20 @@ def compile_source(
     test_mode: bool = False,
     emit_main: bool = True,
     freestanding: bool = False,
+    cpp: bool = False,
+    python_ext_name: str | None = None,
 ) -> CompilationResult:
     """Compile CORE source text (plus any Imports) through all compiler stages."""
     units = ModuleLoader().load_source(source, filename=filename, base_dir=base_dir)
-    return _compile_units(units, nasm_format=nasm_format, test_mode=test_mode, emit_main=emit_main, freestanding=freestanding)
+    return _compile_units(
+        units,
+        nasm_format=nasm_format,
+        test_mode=test_mode,
+        emit_main=emit_main,
+        freestanding=freestanding,
+        cpp=cpp,
+        python_ext_name=python_ext_name,
+    )
 
 
 def compile_file(
@@ -81,10 +99,20 @@ def compile_file(
     test_mode: bool = False,
     emit_main: bool = True,
     freestanding: bool = False,
+    cpp: bool = False,
+    python_ext_name: str | None = None,
 ) -> CompilationResult:
     """Read and compile a .core entry file (and its Imports) from disk."""
     units = ModuleLoader().load_file(Path(path))
-    return _compile_units(units, nasm_format=nasm_format, test_mode=test_mode, emit_main=emit_main, freestanding=freestanding)
+    return _compile_units(
+        units,
+        nasm_format=nasm_format,
+        test_mode=test_mode,
+        emit_main=emit_main,
+        freestanding=freestanding,
+        cpp=cpp,
+        python_ext_name=python_ext_name,
+    )
 
 
 def build_file(
@@ -98,10 +126,20 @@ def build_file(
     freestanding: bool = False,
     target: str | None = None,
     linker_script: str | None = None,
+    cpp: bool = False,
+    python_ext_name: str | None = None,
+    extra_asm_files: list[str] | None = None,
 ) -> Path:
-    """Compile a .core file to a native executable, shared library, or object file."""
-    emit_main = target_kind == "exe" and not freestanding
-    res = compile_file(path, nasm_format=nasm_format, emit_main=emit_main, freestanding=freestanding)
+    """Compile a .core file to a native exe, shared lib, object, C++ binary, or Python extension."""
+    emit_main = target_kind == "exe" and not freestanding and python_ext_name is None
+    res = compile_file(
+        path,
+        nasm_format=nasm_format,
+        emit_main=emit_main,
+        freestanding=freestanding,
+        cpp=cpp,
+        python_ext_name=python_ext_name,
+    )
     if backend == "nasm":
         return NasmX8664Emitter().build_native(res.nasm_code, Path(output_path), fmt=nasm_format)
     return C11Backend().build_native(
@@ -113,6 +151,9 @@ def build_file(
         freestanding=freestanding,
         target=target,
         linker_script=linker_script,
+        cpp=cpp,
+        python_ext=python_ext_name is not None,
+        extra_asm_files=extra_asm_files,
     )
 
 
