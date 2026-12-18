@@ -52,11 +52,25 @@ Both modes share the same indentation-based syntax, type system, toolchain (`cor
 
 ---
 
-## Quick Start
+## Download & Install
 
-### 1. Install `corec`
+Requires **Python 3.12+** and **Clang** (Xcode CLT on macOS or LLVM on Linux). **NASM** is optional for the x86-64 assembly backend.
 
-Requires Python 3.12+, Clang (Xcode CLT on macOS or LLVM on Linux), and optionally NASM for the x86-64 assembly backend.
+### One-line install (recommended)
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/Ahsan6712/CORE/main/install.sh | sh
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/Ahsan6712/CORE/main/install.ps1 | iex
+```
+
+**Direct download:** Grab the latest packaged release archive from **[GitHub Releases](https://github.com/Ahsan6712/CORE/releases)**.
+
+### Install from source
 
 ```bash
 git clone https://github.com/Ahsan6712/CORE.git
@@ -65,18 +79,12 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-### 2. Run your first CORE program
+### Verify your install
 
 ```bash
-.venv/bin/corec run examples/production_showcase.core
-.venv/bin/corec run examples/production_showcase.core --backend nasm
-```
-
-### 3. Run the embedded & compiler test suites
-
-```bash
-.venv/bin/corec test examples/production_showcase.core
-.venv/bin/pytest -v tests/
+corec run examples/production_showcase.core
+corec run examples/production_showcase.core --backend nasm
+corec test examples/production_showcase.core
 ```
 
 ---
