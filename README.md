@@ -78,6 +78,10 @@ Both modes share the same clean indentation-based syntax, type system, and `core
   - **POSIX `Regex`** (`IsMatch`, `Find`, `FindAll`, `Replace`).
   - Thread-safe **`Mutex<T>`** and **`Channel<T>`** backed by `pthread_mutex_t` / `pthread_cond_t`.
   - Binary & text file I/O (`File.ReadBytes`, `File.WriteBytes`), `Screen.ReadAll()`, `Sys.ExecOutput`, `Sys.ExecReplace`, `Dir.IsDir`, `Dir.Walk`, TCP/HTTP sockets, and `Net.HttpsGet`.
+- **Bare-Metal & OS Development (`#LOW`)**:
+  - `corec build --freestanding --object` compiles with zero `libc`/OS runtime (`-ffreestanding -fno-stack-protector -fno-builtin`, ARC disabled).
+  - `VolatileRead(ptr)` / `VolatileWrite(ptr, val)` for MMIO and hardware registers, plus `--target <triple>` and `--linker-script <linker.ld>`.
+  - See [examples/bare_metal_kernel.core](examples/bare_metal_kernel.core).
 - **C-ABI & Systems Interop (`#LOW`)**:
   - `corec build --shared` (`.dylib` / `.so`) and `--object` (`.o`) without `main()`.
   - `Export Action` (unmangled default-visibility C symbols) and `Constructor Action` (`__attribute__((constructor))`).

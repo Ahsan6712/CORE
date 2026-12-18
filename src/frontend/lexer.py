@@ -161,6 +161,30 @@ class Lexer:
 
     def _read_number(self) -> Token:
         start_line, start_col = self._line, self._col
+        if self._peek() == "0" and self._peek(1) in ("x", "X"):
+            self._advance()
+            self._advance()
+            digits: list[str] = []
+            while self._pos < self._length and (self.source[self._pos] in "0123456789abcdefABCDEF_"):
+                ch = self._advance()
+                if ch != "_":
+                    digits.append(ch)
+            if not digits:
+                raise LexerError("Expected hexadecimal digits after '0x'", self._span(start_line, start_col, self._line, self._col))
+            hex_str = "0x" + "".join(digits)
+            return Token(TokenType.INT_LIT, hex_str, self._span(start_line, start_col, self._line, self._col), literal=int(hex_str, 16))
+        if self._peek() == "0" and self._peek(1) in ("b", "B"):
+            self._advance()
+            self._advance()
+            digits = []
+            while self._pos < self._length and self.source[self._pos] in "01_":
+                ch = self._advance()
+                if ch != "_":
+                    digits.append(ch)
+            if not digits:
+                raise LexerError("Expected binary digits after '0b'", self._span(start_line, start_col, self._line, self._col))
+            bin_str = "0b" + "".join(digits)
+            return Token(TokenType.INT_LIT, bin_str, self._span(start_line, start_col, self._line, self._col), literal=int(bin_str, 2))
         chars: list[str] = []
         is_float = False
         while self._pos < self._length and (self.source[self._pos].isdigit() or self.source[self._pos] == "_"):

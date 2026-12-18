@@ -241,6 +241,13 @@ class AddressOf(Expr):
 
 
 @dataclass(frozen=True, slots=True)
+class VolatileRead(Expr):
+    """#LOW volatile MMIO read: VolatileRead(<Pointer>)."""
+
+    pointer: Expr
+
+
+@dataclass(frozen=True, slots=True)
 class Deref(Expr):
     """#LOW pointer dereference expression: Deref(pointer)."""
 
@@ -426,6 +433,14 @@ class IndexAssign(Stmt):
 
     target: Expr
     index: Expr
+    value: Expr
+
+
+@dataclass(frozen=True, slots=True)
+class VolatileWrite(Stmt):
+    """#LOW volatile MMIO write: VolatileWrite(<Pointer>, <Expr>)."""
+
+    pointer: Expr
     value: Expr
 
 

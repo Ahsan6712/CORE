@@ -416,3 +416,36 @@ show(f"{{ok}}|{{rd.Length()}}|{{rd[0]}}|{{all_in.Trim()}}|{{cmd_res.Unwrap().Tri
     proc = run_source(src, backend=backend, stdin_data="line1\nline2\n")  # type: ignore[arg-type]
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "True|4|80|line1\nline2|core_out|True|2"
+
+
+def test_freestanding_kernel_object_no_libc(tmp_path: Path) -> None:
+    import subprocess
+    from src import build_file
+
+    kernel_src = Path(__file__).resolve().parent.parent / "examples" / "bare_metal_kernel.core"
+    obj_path = tmp_path / "kernel.o"
+    build_file(kernel_src, obj_path, freestanding=True, target_kind="object")
+    assert obj_path.exists()
+
+    nm_proc = subprocess.run(["nm", str(obj_path)], capture_output=True, text=True, check=True)
+    assert "kernel_main" in nm_proc.stdout
+    assert "kernel_write_word" in nm_proc.stdout
+    assert "kernel_read_word" in nm_proc.stdout
+    for forbidden in (" _main\n", "_malloc", "_free", "_printf", "core_rt_"):
+        assert forbidden not in nm_proc.stdout, f"Unexpected hosted symbol {forbidden!r} in:\n{nm_proc.stdout}"
+
+
+@pytest.mark.parametrize("backend", ["c", "nasm"])
+def test_volatile_mmio_read_write(backend: str) -> None:
+    from src import run_source
+
+    src = """#LOW
+Box reg = 10
+Pointer<mut Box> ptr = MutRef(reg)
+VolatileWrite(ptr, 42)
+Box got = VolatileRead(ptr)
+show(got)
+"""
+    proc = run_source(src, backend=backend)  # type: ignore[arg-type]
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "42"

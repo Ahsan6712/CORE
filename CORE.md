@@ -11,7 +11,7 @@ Always verify and run `.core` files using the `corec` CLI:
 ```bash
 corec check <file.core>                  # Parse, type-check, and run CFG safety/borrow verification
 corec run <file.core>                    # Compile (-O3) and execute natively
-corec build <file.core> -o <out_bin> [--shared | --object] [--link <lib>] # Build native exe, .dylib/.so, or .o
+corec build <file.core> -o <out_bin> [--shared | --object] [--freestanding] [--target <triple>] [--linker-script <ld>] [--link <lib>]
 corec emit-c <file.core> [-o out.c]      # Inspect generated C11
 corec emit-nasm <file.core> [-o out.asm] # Emit x86-64 NASM assembly
 ```

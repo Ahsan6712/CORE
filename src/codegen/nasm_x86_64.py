@@ -562,6 +562,9 @@ class NasmX8664Emitter:
                 case ir.IRFnPtr():
                     if instr.dst.startswith("%"):
                         bind_var(instr.dst, instr.scope_id, ir.IRPointer(pointee=ir.IRVoid()))
+                case ir.IRVolatileLoad():
+                    if instr.dst.startswith("%"):
+                        bind_var(instr.dst, instr.scope_id, instr.value_type)
                 case ir.IRExternalLibCall():
                     if instr.dst.startswith("%"):
                         bind_var(instr.dst, instr.scope_id, instr.return_type)
@@ -1192,6 +1195,30 @@ class NasmX8664Emitter:
                 case ir.IRFnPtr():
                     lines.append(f"    lea rax, [rel {sym(f'core_fn_{instr.fn_name}')}]")
                     emit_store_reg(instr.dst, "rax", ir.IRPointer())
+
+                case ir.IRVolatileLoad():
+                    emit_load_reg(instr.ptr_var, "rax", ir.IRPointer())
+                    if instr.value_type.byte_size == 1:
+                        lines.append("    movzx eax, byte [rax]")
+                    elif instr.value_type.byte_size == 2:
+                        lines.append("    movzx eax, word [rax]")
+                    elif instr.value_type.byte_size == 4:
+                        lines.append("    mov eax, dword [rax]")
+                    else:
+                        lines.append("    mov rax, qword [rax]")
+                    emit_store_reg(instr.dst, "rax", instr.value_type)
+
+                case ir.IRVolatileStore():
+                    emit_load_reg(instr.ptr_var, "r10", ir.IRPointer())
+                    emit_load_reg(instr.src_var, "rax", instr.value_type)
+                    if instr.value_type.byte_size == 1:
+                        lines.append("    mov byte [r10], al")
+                    elif instr.value_type.byte_size == 2:
+                        lines.append("    mov word [r10], ax")
+                    elif instr.value_type.byte_size == 4:
+                        lines.append("    mov dword [r10], eax")
+                    else:
+                        lines.append("    mov qword [r10], rax")
 
                 case ir.IRClosureNew():
                     arc_mask = sum((1 << i) for i, ct in enumerate(instr.capture_types) if ir.is_arc_type(ct))

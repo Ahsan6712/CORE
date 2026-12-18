@@ -1036,6 +1036,16 @@ class ASTLowerer:
                 self._lower_index_assign(stmt)
             case ast.DerefAssign():
                 self._lower_deref_assign(stmt)
+            case ast.VolatileWrite():
+                self._require_low("VolatileWrite", stmt.span)
+                pv, pt = self._lower_expr(stmt.pointer)
+                if not isinstance(pt, ir.IRPointer):
+                    raise TypeCheckError(f"VolatileWrite expects Pointer<T>, got '{pt.name}'", stmt.pointer.span)
+                vv, vt = self._lower_expr(stmt.value, expected_type=pt.pointee)
+                val_t = vt if isinstance(pt.pointee, ir.IRVoid) else pt.pointee
+                self._instrs.append(
+                    ir.IRVolatileStore(span=stmt.span, scope_id=self._current_scope_id, ptr_var=pv, src_var=vv, value_type=val_t)
+                )
             case ast.FreeStmt():
                 self._lower_free(stmt)
             case ast.IfStmt():
@@ -2363,6 +2373,17 @@ class ASTLowerer:
                     self._instrs.append(ir.IRLogicOp(span=expr.span, scope_id=self._current_scope_id, op="Not", dst=dst, operands=(op_var,)))
                     return dst, ir.IRTruth()
                 raise TypeCheckError(f"Unknown unary op '{expr.op}'", expr.span)
+            case ast.VolatileRead():
+                self._require_low("VolatileRead", expr.span)
+                pv, pt = self._lower_expr(expr.pointer)
+                if not isinstance(pt, ir.IRPointer):
+                    raise TypeCheckError(f"VolatileRead expects Pointer<T>, got '{pt.name}'", expr.pointer.span)
+                val_t = ir.IRBox() if isinstance(pt.pointee, ir.IRVoid) else pt.pointee
+                dst = self._new_temp()
+                self._instrs.append(
+                    ir.IRVolatileLoad(span=expr.span, scope_id=self._current_scope_id, dst=dst, ptr_var=pv, value_type=val_t)
+                )
+                return dst, val_t
             case ast.FnPtrExpr():
                 self._require_low("FnPtr", expr.span)
                 sig = self._actions.get(expr.action_name)

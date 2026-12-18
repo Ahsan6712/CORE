@@ -969,6 +969,13 @@ class OwnershipTracker:
                                 b for b in t_st.shared_borrows if b.worker_id != instr.worker_id
                             }
 
+                case ir.IRVolatileLoad():
+                    check_read(instr.ptr_var, instr.span)
+
+                case ir.IRVolatileStore():
+                    check_read(instr.ptr_var, instr.span)
+                    check_read(instr.src_var, instr.span)
+
                 case ir.IRCallExternal():
                     for arg_v in instr.arg_vars:
                         check_read(arg_v, instr.span)

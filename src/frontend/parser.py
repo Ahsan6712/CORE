@@ -655,6 +655,15 @@ class Parser:
                 self._expect(TokenType.RPAREN, "Expected ')' closing Check(...)")
                 self._expect(TokenType.NEWLINE, "Expected newline after Check(...)")
                 return ast.AssertStmt(span=a_tok.span, condition=cond_e, message=msg_e)
+            case TokenType.IDENT if tok.lexeme == "VolatileWrite" and self._peek(1).type == TokenType.LPAREN:
+                vw_tok = self._advance()
+                self._expect(TokenType.LPAREN, "Expected '(' after VolatileWrite")
+                ptr_e = self._parse_expr()
+                self._expect(TokenType.COMMA, "Expected ',' between pointer and value in VolatileWrite")
+                val_e = self._parse_expr()
+                self._expect(TokenType.RPAREN, "Expected ')' closing VolatileWrite(...)")
+                self._expect(TokenType.NEWLINE, "Expected newline after VolatileWrite(...)")
+                return ast.VolatileWrite(span=vw_tok.span, pointer=ptr_e, value=val_e)
             case TokenType.IDENT if tok.lexeme == "Extern" and self._peek(1).type == TokenType.STRING_LIT:
                 return self._parse_extern_short_stmt()
             case TokenType.IDENT if (
@@ -673,6 +682,15 @@ class Parser:
                 self._expect(TokenType.RPAREN, "Expected ')' closing Check(...)")
                 self._expect(TokenType.NEWLINE, "Expected newline after Check(...)")
                 return ast.AssertStmt(span=a_tok.span, condition=cond_e, message=msg_e)
+            case TokenType.IDENT if tok.lexeme == "VolatileWrite" and self._peek(1).type == TokenType.LPAREN:
+                vw_tok = self._advance()
+                self._expect(TokenType.LPAREN, "Expected '(' after VolatileWrite")
+                ptr_e = self._parse_expr()
+                self._expect(TokenType.COMMA, "Expected ',' between pointer and value in VolatileWrite")
+                val_e = self._parse_expr()
+                self._expect(TokenType.RPAREN, "Expected ')' closing VolatileWrite(...)")
+                self._expect(TokenType.NEWLINE, "Expected newline after VolatileWrite(...)")
+                return ast.VolatileWrite(span=vw_tok.span, pointer=ptr_e, value=val_e)
             case TokenType.IDENT if tok.lexeme == "Extern" and self._peek(1).type == TokenType.STRING_LIT:
                 return self._parse_extern_short_stmt()
             case TokenType.IDENT if tok.lexeme == "def":
@@ -1432,6 +1450,10 @@ class Parser:
                 )
             case TokenType.IDENT:
                 self._advance()
+                if tok.lexeme == "VolatileRead" and self._match(TokenType.LPAREN) is not None:
+                    ptr_e = self._parse_expr()
+                    self._expect(TokenType.RPAREN, "Expected ')' closing VolatileRead(...)")
+                    return ast.VolatileRead(span=tok.span, pointer=ptr_e)
                 if tok.lexeme == "FnPtr" and self._match(TokenType.LPAREN) is not None:
                     fn_tok = self._expect(TokenType.IDENT, "Expected Action name inside FnPtr(...)")
                     self._expect(TokenType.RPAREN, "Expected ')' closing FnPtr(...)")

@@ -1,0 +1,18 @@
+#LOW
+
+# Bare-metal kernel module — zero libc, zero OS runtime.
+# Build with:
+#   corec build examples/bare_metal_kernel.core --freestanding --object -o kernel.o
+# Or cross-compile for x86_64-elf:
+#   corec build examples/bare_metal_kernel.core --freestanding --target x86_64-elf --object -o kernel.o
+
+Export Action kernel_write_word(Pointer<mut UInt16> addr, UInt16 value):
+    VolatileWrite(addr, value)
+
+Export Action kernel_read_word(Pointer<UInt16> addr) Returns UInt16:
+    Return VolatileRead(addr)
+
+Export Action kernel_main(Pointer<mut UInt16> vga_buf):
+    # Write 'C' with white-on-black attribute (0x0F43) to VGA buffer cell 0
+    VolatileWrite(vga_buf, 0x0F43)
+    Insert "nop"

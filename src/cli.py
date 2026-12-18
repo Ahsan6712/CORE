@@ -35,6 +35,7 @@ def main(argv: list[str] | None = None) -> int:
     p_emit_c = sub.add_parser("emit-c", help="Emit C11 source for a .core file")
     p_emit_c.add_argument("file", type=Path)
     p_emit_c.add_argument("-o", "--output", type=Path, default=None)
+    p_emit_c.add_argument("--freestanding", action="store_true", help="Emit bare-metal C11 with no libc or runtime")
 
     p_emit_nasm = sub.add_parser("emit-nasm", help="Emit executable NASM x86-64 assembly for a .core file")
     p_emit_nasm.add_argument("file", type=Path)
@@ -48,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     p_build.add_argument("--backend", choices=["c", "nasm"], default=None)
     p_build.add_argument("--shared", action="store_true", help="Build a shared library (.dylib / .so) without main()")
     p_build.add_argument("--object", action="store_true", help="Build a relocatable object file (.o) without main()")
+    p_build.add_argument("--freestanding", action="store_true", help="Build bare-metal code with no libc/OS runtime")
+    p_build.add_argument("--target", default=None, help="Cross-compilation target triple (e.g. x86_64-elf)")
+    p_build.add_argument("--linker-script", default=None, help="Custom linker script path (-T linker.ld)")
     p_build.add_argument("--link", action="append", default=[], help="Extra library or macOS framework to link (e.g. objc, AppKit)")
 
     p_run = sub.add_parser("run", help="Compile and execute a .core file natively")
@@ -89,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "emit-c":
-            res = compile_file(args.file)
+            res = compile_file(args.file, freestanding=args.freestanding, emit_main=not args.freestanding)
             if args.output:
                 args.output.write_text(res.c_code, encoding="utf-8")
             else:
@@ -119,8 +123,11 @@ def main(argv: list[str] | None = None) -> int:
                 backend=backend,  # type: ignore[arg-type]
                 target_kind=target_kind,  # type: ignore[arg-type]
                 links=args.link or None,
+                freestanding=args.freestanding,
+                target=args.target,
+                linker_script=args.linker_script,
             )
-            print(f"Built {built} (backend={backend}, kind={target_kind})")
+            print(f"Built {built} (backend={backend}, kind={target_kind}, freestanding={args.freestanding})")
             return 0
 
         if args.command == "run":

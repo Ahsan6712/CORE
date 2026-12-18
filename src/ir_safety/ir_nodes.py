@@ -822,6 +822,20 @@ class IRInlineAsm(IRInstr):
 
 
 @dataclass(frozen=True, slots=True)
+class IRVolatileLoad(IRInstr):
+    dst: str
+    ptr_var: str
+    value_type: IRType
+
+
+@dataclass(frozen=True, slots=True)
+class IRVolatileStore(IRInstr):
+    ptr_var: str
+    src_var: str
+    value_type: IRType
+
+
+@dataclass(frozen=True, slots=True)
 class IRFnPtr(IRInstr):
     dst: str
     fn_name: str
