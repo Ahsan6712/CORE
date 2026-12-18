@@ -1,0 +1,24 @@
+#HIGH
+# game_score.core — Clean #HIGH app powered by a #LOW engine module
+
+Import "fast_engine.core" as Engine
+
+Action Main:
+    show["=== CORE #HIGH + #LOW Demo ==="]
+
+    Box Size = Engine.PixelSize()
+    show["Pixel struct size (bytes):"]
+    show[Size]
+
+    Box Packed = Engine.PackRGBA(255, 128, 64, 255)
+    show["Packed RGBA integer:"]
+    show[Packed]
+
+    Box Sum = Engine.FastSumRange(5)
+    show["Sum of squares 1..5 (computed in #LOW heap array):"]
+    show[Sum]
+
+    If Sum Is Greater Than 50:
+        show["Result: High score achieved!"]
+    Else:
+        show["Result: Keep going!"]

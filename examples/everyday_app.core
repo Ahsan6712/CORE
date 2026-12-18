@@ -1,0 +1,28 @@
+#HIGH
+# Everyday CORE App — Multi-file Import, Float, List, Map, Array, Convert & Text
+
+Import "math_lib.core" as Math
+
+Action Main:
+    Box Sq = Math.FastSquare(9)
+    Float Area = Math.CircleArea(2.0)
+    Screen.Write(Sq)
+    Screen.Write(Area)
+
+    List<Box> Nums = [10, 20]
+    Nums.Push(30)
+    Screen.Write(Nums.Length())
+    Screen.Write(Nums[2])
+
+    Array<Float, 2> Coords = [1.5, 2.5]
+    Screen.Write(Coords[0] + Coords[1])
+
+    Map<Text, Box> Ages = {"Alice": 28, "Bob": 31}
+    Ages.Set("Carol", 24)
+    Screen.Write(Ages["Carol"])
+    Screen.Write(Ages.Has("Bob"))
+
+    Text Msg = "CORE-Everyday"
+    Screen.Write(Text.Contains(Msg, "Every"))
+    Screen.Write(Text.Slice(Msg, 0, 4))
+    Screen.Write(Convert.ToText(Sq))

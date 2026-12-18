@@ -1,0 +1,27 @@
+#HIGH
+# Canonical CORE #HIGH Sample — Safe, Easy-to-Learn Application Mode
+
+Action Add(Box A, Box B) Returns Box:
+    Return A + B
+
+Action Main:
+    Text Greeting = "Hello, " + "CORE!"
+    Screen.Write(Greeting)
+    Screen.Write(Text.Length(Greeting))
+    Screen.Write(Greeting[0])
+
+    Box Total = Add(10, 32)
+    If Total Is Greater Than 40:
+        Screen.Write("Total exceeds 40")
+    Otherwise If Total Is Equal To 40:
+        Screen.Write("Total is 40")
+    Else:
+        Screen.Write("Total is small")
+
+    Loop 3 Times as i:
+        Screen.Write(i)
+
+    Box Count = 2
+    While Count Is Greater Than 0:
+        Screen.Write(Count)
+        Count = Count - 1

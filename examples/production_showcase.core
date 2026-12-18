@@ -1,0 +1,86 @@
+#LOW
+
+Action MakeMultiplier(Box factor) Returns Fn(Box) Returns Box:
+    Return Fn(Box x) => x * factor
+
+Action DoubleIt(Box x) Returns Box:
+    Return x * 2
+
+Action WorkerProduce(Channel<Text> ch, Mutex<Box> counter, Box id):
+    Box i = 0
+    While i Is Less Than 3:
+        counter.Update(Fn(Box n) => n + 1)
+        ch.Send(f"worker-{id}-msg-{i}")
+        i = i + 1
+
+Action BuildSummary(Text name) Returns Text:
+    JsonValue doc = Json.EmptyObject()
+    doc.Set("service", Json.FromText(name))
+    doc.Set("version", Json.FromBox(2))
+    JsonValue tags = Json.EmptyArray()
+    tags.Push(Json.FromText("arc"))
+    tags.Push(Json.FromText("lsp"))
+    doc.Set("tags", tags)
+    Return doc.Stringify()
+
+# 1. Nested JSON parsing & building
+Text raw = "{\"user\":{\"name\":\"Ada\",\"scores\":[10,20,30]}}"
+Result<JsonValue, Text> parsed = Json.Parse(raw)
+JsonValue root = parsed.Unwrap()
+Text user_name = root.Get("user").Unwrap().Get("name").Unwrap().AsText()
+Box second_score = root.Get("user").Unwrap().Get("scores").Unwrap().At(1).Unwrap().AsBox()
+Screen.Write(f"User: {user_name}, Score[1]: {second_score}")
+Screen.Write(BuildSummary("core-engine"))
+
+# 2. POSIX Regex
+Text log_line = "order=42 status=200 item=99"
+Truth has_num = Regex.IsMatch("[0-9]+", log_line).Unwrap()
+Option<Text> found = Regex.Find("status=[0-9]+", log_line).Unwrap()
+List<Text> nums = Regex.FindAll("[0-9]+", log_line).Unwrap()
+Text redacted = Regex.Replace("[0-9]+", log_line, "#").Unwrap()
+Screen.Write(f"Regex match={has_num}, found={found.Unwrap()}, count={nums.Length()}, redacted={redacted}")
+
+# 3. Storable Closures & Action Values
+Fn(Box) Returns Box triple = MakeMultiplier(3)
+Fn(Box) Returns Box dbl = DoubleIt
+List<Box> items = [1, 2, 3]
+List<Box> tripled = items.Map(triple)
+Screen.Write(f"triple(7)={triple(7)}, dbl(7)={dbl(7)}, tripled[2]={tripled[2]}")
+
+# 4. Thread-safe Mutex<T> and Channel<T> with Workers
+Channel<Text> ch = Channel<Text>.New()
+Mutex<Box> counter = Mutex<Box>.New(0)
+Spawn WorkerProduce(ch, counter, 1) as w1
+Spawn WorkerProduce(ch, counter, 2) as w2
+Wait w1
+Wait w2
+ch.Close()
+Box received = 0
+While True:
+    Option<Text> msg = ch.TryRecv()
+    If msg.IsNone():
+        Break
+    received = received + 1
+Screen.Write(f"Counter={counter.Get()}, Received={received}")
+
+# 5. Deterministic ARC Check
+Box base_live = Mem.LiveObjects()
+Box k = 0
+While k Is Less Than 20:
+    Text tmp = BuildSummary("loop")
+    k = k + 1
+Box after_live = Mem.LiveObjects()
+Screen.Write(f"ARC Delta={after_live - base_live}")
+
+Test "JSON and Regex":
+    Result<JsonValue, Text> r = Json.Parse("{\"a\":[1,2,3]}")
+    Assert(r.IsOk())
+    AssertEqual(r.Unwrap().Get("a").Unwrap().At(2).Unwrap().AsBox(), 3)
+    Assert(Regex.IsMatch("^core-[0-9]+$", "core-2026").Unwrap())
+
+Test "Closures and Concurrency":
+    Fn(Box) Returns Box fn_mul = MakeMultiplier(4)
+    AssertEqual(fn_mul(5), 20)
+    Mutex<Box> m = Mutex<Box>.New(10)
+    m.Update(Fn(Box v) => v + 5)
+    AssertEqual(m.Get(), 15)

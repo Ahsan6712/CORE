@@ -1,0 +1,72 @@
+#HIGH
+
+Record Point:
+    Float X
+    Float Y
+    Action DistanceFromOrigin Returns Float:
+        Return Math.Sqrt((Self.X * Self.X) + (Self.Y * Self.Y))
+
+Choice Shape:
+    Circle(Float Radius)
+    Rect(Float W, Float H)
+    Empty
+
+Action SafeDivide(Box A, Box B) Returns Result<Box, Text>:
+    If B Is Equal To 0:
+        Return Err("division by zero")
+    Return Ok(A / B)
+
+Action DescribeShape(Shape S) Returns Text:
+    Match S:
+        Case Shape.Circle(R):
+            Float Area = Math.Pi * R * R
+            Return f"Circle area={Area}"
+        Case Shape.Rect(W, H):
+            Float Area = W * H
+            Return f"Rect area={Area}"
+        Case Shape.Empty:
+            Return "Empty"
+
+Action Main:
+    Point P = Point(3.0, 4.0)
+    Screen.Write(f"Point dist={P.DistanceFromOrigin()}")
+
+    Shape C = Shape.Circle(2.0)
+    Shape R = Shape.Rect(3.0, 5.0)
+    Screen.Write(DescribeShape(C))
+    Screen.Write(DescribeShape(R))
+
+    Result<Box, Text> Good = SafeDivide(20, 4)
+    Result<Box, Text> Bad = SafeDivide(20, 0)
+    Screen.Write(f"Good={Good.Unwrap()} BadOr={Bad.UnwrapOr(-1)}")
+
+    Option<Text> Missing = None
+    Option<Text> Found = Some("CORE")
+    Text Fallback = "fallback"
+    Screen.Write(f"Found={Found.Unwrap()} MissingOr={Missing.UnwrapOr(Fallback)}")
+
+    Box Sum = 0
+    For I in Range(1, 10):
+        If I Is Equal To 3:
+            Continue
+        If I Is Equal To 7:
+            Break
+        Sum = Sum + I
+    Screen.Write(f"RangeSum={Sum}")
+
+    Text Raw = "  alpha,beta,gamma  "
+    Text Clean = Text.Upper(Text.Trim(Raw))
+    List<Text> Parts = Text.Split(Clean, ",")
+    Parts.Reverse()
+    Screen.Write(Text.Join(Parts, "|"))
+
+    Result<Map<Text, Text>, Text> Parsed = Json.ParseObject("{\"lang\":\"CORE\",\"mode\":\"HIGH\"}")
+    If Parsed.IsOk():
+        Map<Text, Text> Obj = Parsed.Unwrap()
+        Text LangVal = Obj.Get("lang")
+        Text JsonOut = Json.StringifyMap(Obj)
+        Screen.Write(f"Json lang={LangVal} json={JsonOut}")
+
+    Random.Seed(42)
+    Box Roll = Random.Int(1, 100)
+    Screen.Write(f"Rand={Roll} Abs={Math.Abs(-9)}")

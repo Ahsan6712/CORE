@@ -1,0 +1,28 @@
+#LOW
+# fast_engine.core — High-speed #LOW engine module (manual memory + bitwise + structs)
+
+CStruct Pixel:
+    Byte R
+    Byte G
+    Byte B
+    Byte A
+
+Action PixelSize Returns Box:
+    Return ByteSizeOf(Pixel)
+
+Action PackRGBA(Box R, Box G, Box B, Box A) Returns Box:
+    Box Rg = (R ShiftLeft 24) BitOr (G ShiftLeft 16)
+    Box Ba = (B ShiftLeft 8) BitOr A
+    Return Rg BitOr Ba
+
+Action FastSumRange(Box Count) Returns Box:
+    Pointer<mut Box> Buf = AllocateArray(Box, Count)
+    Loop Count Times as i:
+        Buf[i] = (i + 1) * (i + 1)
+
+    Box Total = 0
+    Loop Count Times as i:
+        Total = Total + Buf[i]
+
+    Free(Buf)
+    Return Total

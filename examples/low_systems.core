@@ -1,0 +1,37 @@
+#LOW
+# Canonical CORE #LOW Sample — Systems, Manual Memory, Bitwise, Concurrency & FFI
+
+CStruct DeviceReg:
+    Box ControlWord
+    Int32 StatusCode
+
+CUnion RegisterOverlay:
+    Int64 FullWord
+    Int32 LowDword
+
+Action BackgroundPulse:
+    Screen.Write("Worker pulse executed")
+
+Action Main:
+    Box RegSize = ByteSizeOf(DeviceReg)
+    Screen.Write(RegSize)
+
+    Pointer<mut Box> Buf = AllocateArray(Box, 3)
+    Buf[0] = 100
+    Buf[1] = 200
+    Buf[2] = Buf[0] + Buf[1]
+    Screen.Write(Buf[2])
+    Free(Buf)
+
+    Box Flags = (1 ShiftLeft 3) BitOr 5
+    Box Masked = Flags BitAnd 12
+    Screen.Write(Masked)
+
+    Box Counter = 7
+    Pointer<Box> Ptr_A = AddressOf(Counter)
+    Screen.Write(Deref(Ptr_A))
+
+    Start Action BackgroundPulse as Worker_1
+    Insert "nop"
+    CallExternal "libc" Function "puts" Convention cdecl With ("FFI bridge ready")
+    Join Worker_1

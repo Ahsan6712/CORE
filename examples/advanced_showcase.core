@@ -1,0 +1,76 @@
+#HIGH
+
+Contract Printable:
+    Action ShowLabel Returns Text
+
+Record User Follows Printable:
+    Text Name
+    Box Level
+    Action ShowLabel Returns Text:
+        Return f"{Self.Name} (Lv.{Self.Level})"
+
+Record Pair<A, B>:
+    A First
+    B Second
+    Action GetFirst Returns A:
+        Return Self.First
+    Action GetSecond Returns B:
+        Return Self.Second
+
+Choice Either<L, R>:
+    Left(L Value)
+    Right(R Value)
+
+Action PrintLabel<T Follows Printable>(T Item) Returns Text:
+    Return Item.ShowLabel()
+
+Action ParsePositive(Text Raw) Returns Result<Box, Text>:
+    Box N = Int(Raw)
+    If N Is At Most 0:
+        Return Err("must be positive")
+    Return Ok(N)
+
+Action DoubleParsed(Text Raw) Returns Result<Box, Text>:
+    Box N = Try ParsePositive(Raw)
+    Return Ok(N * 2)
+
+Action Main:
+    User U = User("Ahsan", 99)
+    Show(PrintLabel(U))
+
+    Pair<Text, Box> P = Pair("score", 42)
+    Show(f"{P.GetFirst()}={P.GetSecond()}")
+
+    Either<Box, Text> E = Either<Box, Text>.Right("ready")
+    Match E:
+        Case Either.Left(N):
+            Show(f"Left:{N}")
+        Case Either.Right(S):
+            Show(f"Right:{S}")
+
+    Result<Box, Text> D1 = DoubleParsed("21")
+    Result<Box, Text> D2 = DoubleParsed("-5")
+    Show(f"TryOk={D1.Get()} TryErr={D2.GetErr()}")
+
+    List<Text> Tags = "  core,rust,python  ".Trim().Upper().Split(",")
+    Show(Join(Tags, "/"))
+
+    Box Factor = 3
+    List<Box> Nums = [1, 2, 3, 4, 5]
+    List<Box> Scaled = Nums.Filter(Fn(X) => X Is Greater Than 2).Map(Fn(X) => X * Factor)
+    Box Total = Scaled.Reduce(0, Fn(Acc, X) => Acc + X)
+    Truth HasBig = Scaled.Any(Fn(X) => X Is Equal To 15)
+    Truth AllPos = Scaled.All(Fn(X) => X Is Greater Than 0)
+    Show(f"Total={Total} HasBig={HasBig} AllPos={AllPos}")
+
+Test "user contract and try propagation":
+    User U = User("Tester", 7)
+    Same(PrintLabel(U), "Tester (Lv.7)")
+    Result<Box, Text> R = DoubleParsed("10")
+    Check(R.IsOk())
+    Same(R.Get(), 20)
+
+Test "lambdas and chaining":
+    List<Box> Xs = [2, 4, 6]
+    Box Sum = Xs.Map(Fn(X) => X + 1).Reduce(0, Fn(A, B) => A + B)
+    Same(Sum, 15)

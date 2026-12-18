@@ -1,0 +1,9 @@
+#LOW
+# Reusable math module exporting #HIGH-safe Actions
+
+Action FastSquare(Box X) Returns Box:
+    Return X * X
+
+Action CircleArea(Float Radius) Returns Float:
+    Float Pi = 3.14159
+    Return Pi * Radius * Radius
